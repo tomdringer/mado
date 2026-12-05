@@ -20,6 +20,7 @@ arboard = "3"
 png = "0.17"
 base64 = { version = "0.22", features = ["alloc"] }
 notify = "6"
+libghostty-vt = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "0.6"
