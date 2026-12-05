@@ -101,6 +101,16 @@ pub const DEFAULT_PLUGIN_PANEL_H: f32 = 300.0;
 const PANE_TOP_INSET: f32 = 28.0;
 const PANE_H_INSET:   f32 = 40.0;
 
+/// Logical size of a pane's terminal area: the pane minus its toolbar and side
+/// margins. Must match the terminal Image in ui/pane_view.slint (x: 20px,
+/// y: 28px, width: parent.width - 40px, height: parent.height - 28px) and the
+/// offsets in `px_to_cell`. Every spawn *and* resize of a pane uses this; a
+/// mismatch makes Slint stretch the image and mouse selection lands on the
+/// wrong row.
+fn pane_term_size(pane_w: f32, pane_h: f32) -> (f32, f32) {
+    ((pane_w - PANE_H_INSET).max(10.0), (pane_h - PANE_TOP_INSET).max(10.0))
+}
+
 // Fixed (non-terminal) height of the Tasku panel.
 // Breakdown (matches sidebar.slint TaskuContent VerticalLayout):
 //   padding-top:           8 px
@@ -252,8 +262,8 @@ impl Selection {
 /// Convert a pane-local logical-pixel position to a (col, row) cell coordinate.
 fn px_to_cell(x: f32, y: f32, reg: &TerminalRegistry) -> (usize, usize) {
     // Terminal image starts at (20px, 28px) inside the pane — matches pane_view.slint.
-    const IMG_X: f32 = 20.0;
-    const IMG_Y: f32 = 28.0;
+    const IMG_X: f32 = PANE_H_INSET / 2.0;
+    const IMG_Y: f32 = PANE_TOP_INSET;
     let col = (((x - IMG_X).max(0.0) * reg.scale) / reg.font.cell_w as f32) as usize;
     let row = (((y - IMG_Y).max(0.0) * reg.scale) / reg.font.cell_h as f32) as usize;
     (col, row)
@@ -476,7 +486,7 @@ fn do_zoom(
     let h = ui.get_window_h();
     let panes = tree.borrow().flatten(w, h);
     for p in &panes {
-        reg.resize(p.id, (p.width - PANE_H_INSET).max(10.0), (p.height - PANE_TOP_INSET).max(10.0));
+        reg.resize(p.id, pane_term_size(p.width, p.height).0, pane_term_size(p.width, p.height).1);
     }
     drop(reg);
     // Clear stale images rendered at the old font size. Use set_row_data (not
@@ -1876,10 +1886,11 @@ fn main() {
                                     reg.sessions.insert(relocated_id, sess);
                                 }
                                 if let Some(p) = panes.iter().find(|p| p.id == new_id) {
-                                    reg.spawn(new_id, p.width, p.height, source_cwd.as_deref());
+                                    let (tw, th) = pane_term_size(p.width, p.height);
+                        reg.spawn(new_id, tw, th, source_cwd.as_deref());
                                 }
                                 if let Some(p) = panes.iter().find(|p| p.id == relocated_id) {
-                                    reg.resize(relocated_id, (p.width - PANE_H_INSET).max(10.0), (p.height - PANE_TOP_INSET).max(10.0));
+                                    let (tw, th) = pane_term_size(p.width, p.height); reg.resize(relocated_id, tw, th);
                                 }
                                 let editor = std::env::var("VISUAL")
                                     .or_else(|_| std::env::var("EDITOR"))
@@ -2062,7 +2073,7 @@ fn main() {
                     let panes = tree.borrow().flatten(w, h);
                     let mut reg = registry.borrow_mut();
                     for p in &panes {
-                        reg.resize(p.id, (p.width - PANE_H_INSET).max(10.0), (p.height - PANE_TOP_INSET).max(10.0));
+                        reg.resize(p.id, pane_term_size(p.width, p.height).0, pane_term_size(p.width, p.height).1);
                     }
                     drop(reg);
                     full_push(&ui, &tree.borrow(), &dividers_cache, &pane_model, &div_model,
@@ -2139,11 +2150,12 @@ fn main() {
                     }
                     let new_pane = panes.iter().find(|p| p.id == new_id);
                     if let Some(p) = new_pane {
-                        reg.spawn(new_id, p.width, p.height, source_cwd.as_deref());
+                        let (tw, th) = pane_term_size(p.width, p.height);
+                        reg.spawn(new_id, tw, th, source_cwd.as_deref());
                     }
                     let relocated_pane = panes.iter().find(|p| p.id == relocated_id);
                     if let Some(p) = relocated_pane {
-                        reg.resize(relocated_id, (p.width - PANE_H_INSET).max(10.0), (p.height - PANE_TOP_INSET).max(10.0));
+                        let (tw, th) = pane_term_size(p.width, p.height); reg.resize(relocated_id, tw, th);
                     }
                     drop(reg);
 
@@ -2204,9 +2216,7 @@ fn main() {
                 let panes = tree.borrow().flatten(w, h);
                 let mut reg = registry.borrow_mut();
                 for p in &panes {
-                    reg.resize(p.id,
-                        (p.width  - PANE_H_INSET).max(10.0),
-                        (p.height - PANE_TOP_INSET).max(10.0));
+                    let (tw, th) = pane_term_size(p.width, p.height); reg.resize(p.id, tw, th);
                 }
                 drop(reg);
 
@@ -2744,8 +2754,7 @@ fn main() {
                     } else {
                         let root_id = tree.borrow().root;
                         if let Some(p) = panes.iter().find(|p| p.id == root_id) {
-                            let pane_w = (p.width  - PANE_H_INSET).max(10.0);
-                            let pane_h = (p.height - PANE_TOP_INSET).max(10.0);
+                            let (pane_w, pane_h) = pane_term_size(p.width, p.height);
                             let cols   = reg.logical_to_cols(pane_w);
                             let banner = welcome_banner(cols, &loaded_theme.borrow());
                             reg.spawn_with_banner(root_id, pane_w, pane_h, None, &banner);
@@ -2856,7 +2865,7 @@ fn main() {
                     }
                 } else {
                     for p in &panes {
-                        reg.resize(p.id, (p.width - PANE_H_INSET).max(10.0), (p.height - PANE_TOP_INSET).max(10.0));
+                        reg.resize(p.id, pane_term_size(p.width, p.height).0, pane_term_size(p.width, p.height).1);
                     }
                     // Re-center the welcome banner when the window is resized before
                     // the user has typed anything (e.g. going fullscreen on launch).
@@ -3018,10 +3027,11 @@ fn main() {
                         reg.sessions.insert(relocated_id, sess);
                     }
                     if let Some(p) = panes.iter().find(|p| p.id == new_id) {
-                        reg.spawn(new_id, p.width, p.height, source_cwd.as_deref());
+                        let (tw, th) = pane_term_size(p.width, p.height);
+                        reg.spawn(new_id, tw, th, source_cwd.as_deref());
                     }
                     if let Some(p) = panes.iter().find(|p| p.id == relocated_id) {
-                        reg.resize(relocated_id, (p.width - PANE_H_INSET).max(10.0), (p.height - PANE_TOP_INSET).max(10.0));
+                        let (tw, th) = pane_term_size(p.width, p.height); reg.resize(relocated_id, tw, th);
                     }
                     drop(reg);
 
@@ -3078,9 +3088,7 @@ fn main() {
                 let panes = tree.borrow().flatten(w, h);
                 let mut reg = registry.borrow_mut();
                 for p in &panes {
-                    reg.resize(p.id,
-                        (p.width  - PANE_H_INSET).max(10.0),
-                        (p.height - PANE_TOP_INSET).max(10.0));
+                    let (tw, th) = pane_term_size(p.width, p.height); reg.resize(p.id, tw, th);
                 }
                 drop(reg);
                 full_push(&ui, &tree.borrow(), &dividers_cache, &pane_model, &div_model,
@@ -6021,6 +6029,17 @@ mod plugin_cli_tests {
         assert!(!command_exists("Time"));
         assert!(!command_exists("/no/such/binary"));
         assert!(!command_exists("   "));
+    }
+}
+
+#[cfg(test)]
+mod pane_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn pane_term_size_matches_slint_image_area() {
+        // ui/pane_view.slint: Image { width: parent.width - 40px; height: parent.height - 28px }
+        assert_eq!(pane_term_size(800.0, 600.0), (760.0, 572.0));
     }
 }
 
