@@ -739,23 +739,7 @@ fn main() {
             if let Some(parent) = projects_path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let defaults = concat!(
-                "# Mado project config\n",
-                "#\n",
-                "# Set a default project to activate on launch (optional):\n",
-                "# default = \"MDO\"\n",
-                "#\n",
-                "# Each section maps a Tasku project code to its settings.\n",
-                "# All fields except [CODE] are optional.\n",
-                "#\n",
-                "# [MDO]\n",
-                "# path    = \"/Users/you/Sites/mado\"   # root directory for new panes\n",
-                "# icon    = \"terminal\"                 # workspace tile icon\n",
-                "# task    = \"cargo run\"                # command for the bottom-bar runner\n",
-                "# deploy  = \"fly deploy\"               # command for the deploy button\n",
-                "# url     = \"http://localhost:3000\"    # URL for the browser globe button\n",
-                "# project = \"Mado\"                     # override: match a Tasku project by name\n",
-            );
+            let defaults = workspace::projects_template(&[]);
             let _ = std::fs::write(&projects_path, defaults);
         }
         let cfg = config::Config::load();
@@ -1124,6 +1108,9 @@ fn main() {
     let code_to_name: Rc<HashMap<String, String>> = Rc::new(
         fetched.iter().map(|fp| (fp.code.clone(), fp.name.clone())).collect()
     );
+
+    // First launch: create projects.toml with a section per Tasku project.
+    workspace::ensure_projects_file(&fetched);
 
     // Project root paths from ~/.config/mado/projects.toml
     let project_paths: Rc<RefCell<HashMap<String, String>>> = Rc::new(RefCell::new(workspace::load_project_paths()));
