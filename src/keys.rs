@@ -27,8 +27,14 @@ pub enum KeyAction {
     /// Shift-only arrow: drive Mado's own selection. `seq` is forwarded to the
     /// PTY instead when the pane is in alt-screen mode (nvim/helix handle it).
     ShiftArrow { dcol: i8, drow: i8, seq: Vec<u8> },
-    /// Cmd+Shift+Left/Right: extend Mado selection to the start/end of the line.
-    SelectToLineEdge { to_end: bool },
+    /// Cmd+Shift+Left/Right or Shift+Home/End: extend Mado selection to the
+    /// start/end of the line. `seq` is forwarded to the PTY instead when the
+    /// pane is in alt-screen mode (nvim/helix handle their own selection).
+    SelectToLineEdge { to_end: bool, seq: Vec<u8> },
+    /// Select every visible cell in the pane (Cmd+A on macOS, Ctrl+Shift+A on Linux).
+    SelectAll,
+    /// Select the cursor's whole line (Cmd+L on macOS, Ctrl+Shift+L on Linux).
+    SelectLine,
     /// Bare modifier key (Shift, Ctrl, Alt, Meta, CapsLock): swallow silently.
     /// These alias C0 control bytes and must never reach the terminal.
     ModifierOnly,
@@ -49,6 +55,30 @@ pub fn classify_key(
     has_selection: bool,
 ) -> KeyAction {
     let zoom_mod = ctrl || meta;
+
+    // ── Terminal text chords ──────────────────────────────────────────────────
+    //
+    // On Linux the bare Ctrl+letter chords belong to the shell (Ctrl+A = start
+    // of line, Ctrl+L = clear, Ctrl+X = readline prefix …), so terminal panes
+    // use Ctrl+Shift+letter, like every other Linux terminal. On macOS Slint
+    // reports Cmd as `ctrl`, so plain Cmd+letter is free to use.
+    // See DEVELOPMENT.md → "The text-interaction contract".
+    #[cfg(target_os = "macos")]
+    let term_mod = ctrl && !alt;
+    #[cfg(not(target_os = "macos"))]
+    let term_mod = ctrl && shift && !alt;
+    if term_mod {
+        match text.to_lowercase().as_str() {
+            "a" => return KeyAction::SelectAll,
+            "l" => return KeyAction::SelectLine,
+            "c" => return if has_selection { KeyAction::CopySelection } else { KeyAction::Nothing },
+            "v" => return KeyAction::Paste,
+            // Terminal output is read-only: cut does not apply (DEVELOPMENT.md
+            // exceptions table). Swallow it so a stray "X" never reaches the PTY.
+            "x" => return KeyAction::Nothing,
+            _ => {}
+        }
+    }
 
     // ── Copy ──────────────────────────────────────────────────────────────────
     if (meta || ctrl) && text == "c" {
@@ -120,9 +150,10 @@ pub fn classify_key(
 
         // Cmd+Shift+Left/Right (ctrl+shift, no alt): select to line edge.
         if ctrl && shift && !alt {
+            let seq = format!("\x1b[1;6{}", char::from(dir)).into_bytes();
             match dir {
-                b'D' => return KeyAction::SelectToLineEdge { to_end: false },
-                b'C' => return KeyAction::SelectToLineEdge { to_end: true },
+                b'D' => return KeyAction::SelectToLineEdge { to_end: false, seq },
+                b'C' => return KeyAction::SelectToLineEdge { to_end: true, seq },
                 _ => {}
             }
         }
@@ -135,6 +166,15 @@ pub fn classify_key(
                 + if ctrl  { 4 } else { 0 };
             let seq = format!("\x1b[1;{}{}", n, char::from(dir)).into_bytes();
             return KeyAction::ArrowSeq(seq);
+        }
+    }
+
+    // Shift-only Home / End: select to the line edge (Mado selection).
+    if shift && !ctrl && !alt {
+        match text {
+            "\u{F729}" => return KeyAction::SelectToLineEdge { to_end: false, seq: b"\x1b[1;2H".to_vec() },
+            "\u{F72B}" => return KeyAction::SelectToLineEdge { to_end: true,  seq: b"\x1b[1;2F".to_vec() },
+            _ => {}
         }
     }
 
@@ -290,6 +330,79 @@ mod tests {
     }
     fn ctrl_sel(text: &str) -> KeyAction {
         classify_key(text, true, false, false, false, true)
+    }
+
+    // ── Text-interaction contract (DEVELOPMENT.md) ────────────────────────────
+
+    fn ctrl_shift(text: &str, has_sel: bool) -> KeyAction {
+        classify_key(text, true, false, false, true, has_sel)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    mod linux_chords {
+        use super::*;
+
+        #[test]
+        fn ctrl_shift_a_selects_all() {
+            assert_eq!(ctrl_shift("A", false), KeyAction::SelectAll);
+            assert_eq!(ctrl_shift("a", false), KeyAction::SelectAll);
+        }
+
+        #[test]
+        fn ctrl_shift_l_selects_line() {
+            assert_eq!(ctrl_shift("L", false), KeyAction::SelectLine);
+        }
+
+        #[test]
+        fn ctrl_shift_c_copies_with_selection() {
+            assert_eq!(ctrl_shift("C", true), KeyAction::CopySelection);
+        }
+
+        #[test]
+        fn ctrl_shift_c_without_selection_never_reaches_pty() {
+            assert_eq!(ctrl_shift("C", false), KeyAction::Nothing);
+        }
+
+        #[test]
+        fn ctrl_shift_v_pastes() {
+            assert_eq!(ctrl_shift("V", false), KeyAction::Paste);
+        }
+
+        #[test]
+        fn ctrl_shift_x_is_swallowed() {
+            assert_eq!(ctrl_shift("X", true), KeyAction::Nothing);
+        }
+
+        #[test]
+        fn bare_ctrl_a_and_l_still_reach_the_shell() {
+            assert_eq!(ctrl("\u{0001}"), KeyAction::Forward(vec![0x01]));
+            assert_ne!(ctrl("a"), KeyAction::SelectAll);
+            assert_ne!(ctrl("l"), KeyAction::SelectLine);
+        }
+    }
+
+    #[test]
+    fn shift_home_selects_to_line_start() {
+        assert_eq!(
+            classify_key("\u{F729}", false, false, false, true, false),
+            KeyAction::SelectToLineEdge { to_end: false, seq: b"\x1b[1;2H".to_vec() }
+        );
+    }
+
+    #[test]
+    fn shift_end_selects_to_line_end() {
+        assert_eq!(
+            classify_key("\u{F72B}", false, false, false, true, false),
+            KeyAction::SelectToLineEdge { to_end: true, seq: b"\x1b[1;2F".to_vec() }
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_right_selects_to_line_end() {
+        assert_eq!(
+            ctrl_shift("\u{F703}", false),
+            KeyAction::SelectToLineEdge { to_end: true, seq: b"\x1b[1;6C".to_vec() }
+        );
     }
 
     // ── Copy ──────────────────────────────────────────────────────────────────

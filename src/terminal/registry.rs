@@ -573,6 +573,29 @@ impl TerminalRegistry {
         }
     }
 
+    /// Characters of one display row (scrollback-aware), padded to the column
+    /// count. Used for double-click word selection.
+    pub fn display_row_chars(&self, id: NodeId, drow: usize) -> Vec<char> {
+        let Some(sess) = self.sessions.get(&id) else { return Vec::new() };
+        let Ok(st) = sess.state.lock() else { return Vec::new() };
+        let sb_len = st.scrollback.len();
+        let virtual_row = (sb_len as isize) - (st.scroll_offset as isize) + (drow as isize);
+        if virtual_row < 0 {
+            vec![' '; st.cols]
+        } else if (virtual_row as usize) < sb_len {
+            let mut ch: Vec<char> = st.scrollback[virtual_row as usize].iter().map(|c| c.ch).collect();
+            ch.resize(st.cols, ' ');
+            ch
+        } else {
+            let screen_row = (virtual_row as usize) - sb_len;
+            if screen_row < st.rows {
+                st.cells[screen_row * st.cols..(screen_row + 1) * st.cols].iter().map(|c| c.ch).collect()
+            } else {
+                vec![' '; st.cols]
+            }
+        }
+    }
+
     /// Extract the text covered by `sel` (already normalized, in display-row space)
     /// from the session's scrollback + screen buffer.
     pub fn get_selection_text(&self, id: NodeId, sel: ((usize, usize), (usize, usize))) -> String {
