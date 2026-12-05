@@ -365,14 +365,34 @@ fn rgba([r, g, b]: [u8; 3], a: u8) -> slint::Color {
 }
 
 fn fire_notification(title: &str, message: &str) {
-    let script = format!(
-        "display notification {} with title {} sound name \"Ping\"",
-        serde_json::to_string(message).unwrap_or_else(|_| "\"\"".into()),
-        serde_json::to_string(title).unwrap_or_else(|_| "\"Mado\"".into()),
-    );
-    let _ = std::process::Command::new("osascript")
-        .args(["-e", &script])
-        .spawn();
+    // Linux: freedesktop notifications via libnotify's notify-send (mako,
+    // dunst, GNOME, KDE…). Arguments are passed directly, no shell involved.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = std::process::Command::new("notify-send")
+            .args(["--app-name=Mado", title, message])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "display notification {} with title {} sound name \"Ping\"",
+            serde_json::to_string(message).unwrap_or_else(|_| "\"\"".into()),
+            serde_json::to_string(title).unwrap_or_else(|_| "\"Mado\"".into()),
+        );
+        let _ = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .spawn();
+    }
+}
+
+/// Message shown when a workspace is opened for a project with no `path`
+/// in projects.toml, so new panes fall back to $HOME.
+fn missing_project_path_message(code: &str) -> (String, String) {
+    (
+        format!("No folder set for {code}"),
+        format!("New panes will open in your home folder. Run `mado projects` and set `path` under [{code}]."),
+    )
 }
 
 fn apply_theme(ui: &MainWindow, t: &theme::Theme, transparent_panes: bool) {
@@ -3638,6 +3658,8 @@ fn main() {
         let pane_titles_ws = Rc::clone(&pane_titles);
         let runner_is_running_ws = Rc::clone(&runner_is_running);
         let runner_command_ws = Rc::clone(&runner_command);
+        // Projects already warned about a missing path this session.
+        let warned_no_path: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
         let ui_weak = ui.as_weak();
         move |code| {
             let code = code.to_string();
@@ -3672,10 +3694,15 @@ fn main() {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
             let project_root = {
                 let paths = project_paths.borrow();
-                paths.get(&code)
+                let found = paths.get(&code)
                     .or_else(|| code_to_name.get(&code).and_then(|n| paths.get(n.as_str())))
-                    .cloned()
-                    .unwrap_or_else(|| home.clone())
+                    .cloned();
+                if found.is_none() && warned_no_path.borrow_mut().insert(code.clone()) {
+                    let (title, msg) = missing_project_path_message(&code);
+                    eprintln!("mado: {title}. {msg}");
+                    fire_notification(&title, &msg);
+                }
+                found.unwrap_or_else(|| home.clone())
             };
 
             let (new_tree, mut pane_cwds, pane_snapshots, pane_last_cmds) = match workspace::load_workspace(&code) {
@@ -6150,6 +6177,19 @@ mod pane_geometry_tests {
     fn pane_term_size_matches_slint_image_area() {
         // ui/pane_view.slint: Image { width: parent.width - 40px; height: parent.height - 28px }
         assert_eq!(pane_term_size(800.0, 600.0), (760.0, 572.0));
+    }
+}
+
+#[cfg(test)]
+mod project_path_message_tests {
+    use super::*;
+
+    #[test]
+    fn message_names_the_project_and_the_fix() {
+        let (title, msg) = missing_project_path_message("MDO");
+        assert_eq!(title, "No folder set for MDO");
+        assert!(msg.contains("mado projects"));
+        assert!(msg.contains("[MDO]"));
     }
 }
 
