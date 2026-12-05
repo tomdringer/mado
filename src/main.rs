@@ -6,6 +6,7 @@ mod pane_tree;
 mod pixel_plugin;
 mod sidebar;
 mod tasku;
+mod text_select;
 mod terminal;
 mod theme;
 mod workspace;
@@ -257,6 +258,58 @@ impl Selection {
     fn is_empty(&self) -> bool {
         self.anchor == self.head
     }
+}
+
+// ── Selection helpers shared by every terminal-backed surface ─────────────────
+// (panes, runner, Tasku sidebar, top-right ANSI plugin). See DEVELOPMENT.md →
+// "The text-interaction contract".
+
+/// Selection covering every visible cell of `id`.
+fn select_all_visible(reg: &TerminalRegistry, id: NodeId) -> Option<Selection> {
+    let (_, _, cols, rows, _) = reg.cursor_info(id)?;
+    Some(Selection { pane_id: id, anchor: (0, 0), head: (cols.saturating_sub(1), rows.saturating_sub(1)) })
+}
+
+/// Selection covering display row `row` of `id`, edge to edge.
+fn select_row(reg: &TerminalRegistry, id: NodeId, row: usize) -> Option<Selection> {
+    let (_, _, cols, _, _) = reg.cursor_info(id)?;
+    Some(Selection { pane_id: id, anchor: (0, row), head: (cols.saturating_sub(1), row) })
+}
+
+/// Selection started by a press with `clicks` = 1 (caret), 2 (word) or 3 (line).
+fn click_selection(reg: &TerminalRegistry, id: NodeId, cell: (usize, usize), clicks: u8) -> Selection {
+    match clicks {
+        2 => {
+            let row = reg.display_row_chars(id, cell.1);
+            let (c0, c1) = text_select::word_bounds(&row, cell.0);
+            Selection { pane_id: id, anchor: (c0, cell.1), head: (c1, cell.1) }
+        }
+        3 => select_row(reg, id, cell.1)
+            .unwrap_or(Selection { pane_id: id, anchor: cell, head: cell }),
+        _ => Selection { pane_id: id, anchor: cell, head: cell },
+    }
+}
+
+/// Handle the select-all / select-line actions for any terminal-backed
+/// surface. Returns `true` if `action` was one of them.
+fn apply_select_action(
+    action: &keys::KeyAction,
+    reg: &TerminalRegistry,
+    selection: &RefCell<Option<Selection>>,
+    id: NodeId,
+) -> bool {
+    let new_sel = match action {
+        keys::KeyAction::SelectAll => select_all_visible(reg, id),
+        keys::KeyAction::SelectLine => reg.cursor_info(id).and_then(|(_, row, ..)| select_row(reg, id, row)),
+        _ => return false,
+    };
+    if let Some(sel) = new_sel {
+        let norm = sel.normalized();
+        *selection.borrow_mut() = Some(sel);
+        copy_on_select(reg, id, norm);
+        reg.mark_dirty(id);
+    }
+    true
 }
 
 /// Convert a pane-local logical-pixel position to a (col, row) cell coordinate.
@@ -1305,6 +1358,8 @@ fn main() {
 
     // ── Text selection (for copy/paste) ──────────────────────────────────────
     let selection: Rc<RefCell<Option<Selection>>> = Rc::new(RefCell::new(None));
+    // Double/triple-click detection, shared by every terminal-backed surface.
+    let clicks: Rc<RefCell<text_select::ClickCounter>> = Rc::new(RefCell::new(Default::default()));
 
     // Keyboard-driven selection anchor. Set when Shift+Arrow starts; cleared
     // with the selection. The Selection's head tracks the moving end.
@@ -2345,9 +2400,12 @@ fn main() {
                         }
                     }
                 }
-                keys::KeyAction::SelectToLineEdge { to_end } => {
+                keys::KeyAction::SelectToLineEdge { to_end, seq } => {
                     let info = registry.borrow().cursor_info(id as NodeId);
-                    if let Some((cur_col, cur_row, cols, _rows, _in_alt)) = info {
+                    if let Some((_, _, _, _, true)) = info {
+                        // Alt screen (nvim/helix): let the app handle selection.
+                        registry.borrow_mut().write_key(id as NodeId, &seq);
+                    } else if let Some((cur_col, cur_row, cols, _rows, _in_alt)) = info {
                         let anchor = {
                             let mut a = kbd_anchor.borrow_mut();
                             if a.is_none() { *a = Some((cur_col, cur_row)); }
@@ -2361,6 +2419,10 @@ fn main() {
                         });
                         registry.borrow().mark_dirty(id as NodeId);
                     }
+                }
+                action @ (keys::KeyAction::SelectAll | keys::KeyAction::SelectLine) => {
+                    *kbd_anchor.borrow_mut() = None;
+                    apply_select_action(&action, &registry.borrow(), &selection, id as NodeId);
                 }
                 keys::KeyAction::ModifierOnly => {}
                 keys::KeyAction::Forward(bytes) => {
@@ -2436,10 +2498,14 @@ fn main() {
     ui.on_pane_mouse_pressed({
         let registry = Rc::clone(&registry);
         let selection = Rc::clone(&selection);
+        let clicks = Rc::clone(&clicks);
         move |pane_id, x, y| {
             let id = pane_id as NodeId;
-            let cell = px_to_cell(x, y, &registry.borrow());
-            *selection.borrow_mut() = Some(Selection { pane_id: id, anchor: cell, head: cell });
+            let reg = registry.borrow();
+            let cell = px_to_cell(x, y, &reg);
+            let n = clicks.borrow_mut().press(std::time::Instant::now(), id as u64, cell);
+            *selection.borrow_mut() = Some(click_selection(&reg, id, cell, n));
+            drop(reg);
             registry.borrow().mark_dirty(id);
         }
     });
@@ -3319,11 +3385,13 @@ fn main() {
     ui.on_tasku_mouse_press({
         let registry = Rc::clone(&registry);
         let selection = Rc::clone(&selection);
+        let clicks = Rc::clone(&clicks);
         move |x, y| {
-            let cell = runner_px_to_cell(x, y, &registry.borrow());
-            *selection.borrow_mut() = Some(Selection {
-                pane_id: SIDEBAR_TASKU_ID, anchor: cell, head: cell,
-            });
+            let reg = registry.borrow();
+            let cell = runner_px_to_cell(x, y, &reg);
+            let n = clicks.borrow_mut().press(std::time::Instant::now(), SIDEBAR_TASKU_ID as u64, cell);
+            *selection.borrow_mut() = Some(click_selection(&reg, SIDEBAR_TASKU_ID, cell, n));
+            drop(reg);
             registry.borrow().mark_dirty(SIDEBAR_TASKU_ID);
         }
     });
@@ -3476,6 +3544,9 @@ fn main() {
                         }
                     });
                     *pending_paste.borrow_mut() = Some((SIDEBAR_TASKU_ID, result));
+                }
+                action @ (keys::KeyAction::SelectAll | keys::KeyAction::SelectLine) => {
+                    apply_select_action(&action, &registry.borrow(), &selection, SIDEBAR_TASKU_ID);
                 }
                 keys::KeyAction::Forward(bytes) => {
                     if !bytes.is_empty() {
@@ -3943,10 +4014,34 @@ fn main() {
     ui.on_runner_key_input({
         let registry  = Rc::clone(&registry);
         let selection = Rc::clone(&selection);
-        move |text, ctrl, meta, _alt, _shift| {
+        let pending_paste = Rc::clone(&pending_paste);
+        move |text, ctrl, meta, alt, shift| {
             let t = text.as_str();
-            // Cmd+C or Ctrl+C with a selection → copy, don't send ^C
-            if (meta && t == "c") || (ctrl && t == "c") {
+            let has_sel = selection.borrow().as_ref()
+                .map_or(false, |s| s.pane_id == RUNNER_ID && !s.is_empty());
+            match keys::classify_key(t, ctrl, meta, alt, shift, has_sel) {
+                action @ (keys::KeyAction::SelectAll | keys::KeyAction::SelectLine) => {
+                    apply_select_action(&action, &registry.borrow(), &selection, RUNNER_ID);
+                    return;
+                }
+                // Ctrl+Shift+C with nothing selected, Ctrl+Shift+X: never reach the PTY.
+                keys::KeyAction::Nothing => return,
+                keys::KeyAction::Paste => {
+                    let result: Arc<std::sync::Mutex<Option<Vec<u8>>>> =
+                        Arc::new(std::sync::Mutex::new(None));
+                    let result2 = Arc::clone(&result);
+                    std::thread::spawn(move || {
+                        if let Some(out) = clipboard::get_text() {
+                            *result2.lock().unwrap() = Some(out);
+                        }
+                    });
+                    *pending_paste.borrow_mut() = Some((RUNNER_ID, result));
+                    return;
+                }
+                _ => {}
+            }
+            // Cmd+C, Ctrl+C or Ctrl+Shift+C with a selection → copy, don't send ^C
+            if (meta || ctrl) && t.eq_ignore_ascii_case("c") {
                 let sel = selection.borrow();
                 if let Some(ref s) = *sel {
                     if s.pane_id == RUNNER_ID && !s.is_empty() {
@@ -4015,9 +4110,13 @@ fn main() {
     ui.on_runner_mouse_pressed({
         let registry  = Rc::clone(&registry);
         let selection = Rc::clone(&selection);
+        let clicks    = Rc::clone(&clicks);
         move |x, y| {
-            let cell = runner_px_to_cell(x, y, &registry.borrow());
-            *selection.borrow_mut() = Some(Selection { pane_id: RUNNER_ID, anchor: cell, head: cell });
+            let reg = registry.borrow();
+            let cell = runner_px_to_cell(x, y, &reg);
+            let n = clicks.borrow_mut().press(std::time::Instant::now(), RUNNER_ID as u64, cell);
+            *selection.borrow_mut() = Some(click_selection(&reg, RUNNER_ID, cell, n));
+            drop(reg);
             registry.borrow().mark_dirty(RUNNER_ID);
         }
     });
@@ -4715,7 +4814,7 @@ fn main() {
                     registry.borrow().mark_dirty(sid);
                 }
             }
-            match keys::classify_key(t, ctrl, meta, false, false, has_sel) {
+            match keys::classify_key(t, ctrl, meta, alt, shift, has_sel) {
                 keys::KeyAction::CopySelection => {
                     let norm = {
                         let sel = selection.borrow();
@@ -4743,6 +4842,9 @@ fn main() {
                     });
                     *pending_paste.borrow_mut() = Some((node, result));
                 }
+                action @ (keys::KeyAction::SelectAll | keys::KeyAction::SelectLine) => {
+                    apply_select_action(&action, &registry.borrow(), &selection, node);
+                }
                 keys::KeyAction::ZoomIn | keys::KeyAction::ZoomOut
                 | keys::KeyAction::ZoomReset => {}
                 keys::KeyAction::Forward(bytes) => {
@@ -4763,6 +4865,7 @@ fn main() {
     ui.on_top_right_plugin_mouse_press({
         let registry      = Rc::clone(&registry);
         let selection     = Rc::clone(&selection);
+        let clicks        = Rc::clone(&clicks);
         let top_right_pixel = Rc::clone(&top_right_pixel);
         let has_top_right = top_right_plugin.is_some();
         move |x, y| {
@@ -4774,8 +4877,11 @@ fn main() {
             }
             if !has_top_right { return; }
             let node = top_right_plugin_node_id(0);
-            let cell = runner_px_to_cell(x, y, &registry.borrow());
-            *selection.borrow_mut() = Some(Selection { pane_id: node, anchor: cell, head: cell });
+            let reg = registry.borrow();
+            let cell = runner_px_to_cell(x, y, &reg);
+            let n = clicks.borrow_mut().press(std::time::Instant::now(), node as u64, cell);
+            *selection.borrow_mut() = Some(click_selection(&reg, node, cell, n));
+            drop(reg);
             registry.borrow().mark_dirty(node);
         }
     });
