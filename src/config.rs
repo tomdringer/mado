@@ -161,6 +161,10 @@ pub struct Config {
     pub disable_priorities: bool,
     /// Disable the built-in Workspaces panel. Default: false.
     pub disable_workspaces: bool,
+    /// Disable the built-in AI panel (mado-claude, top-right). Default: false.
+    pub disable_ai: bool,
+    /// Disable the built-in browser panel. Default: false.
+    pub disable_browser: bool,
     /// Where the built-in Tasku panel lives: "left", "right", "top". Default: "top".
     pub tasku_position: String,
     /// Right sidebar width in logical pixels. Default: 300.0
@@ -195,6 +199,8 @@ impl Default for Config {
             disable_tasku: false,
             disable_priorities: false,
             disable_workspaces: false,
+            disable_ai: false,
+            disable_browser: false,
             tasku_position: "top".into(),
             right_sidebar_width: 300.0,
             top_bar_height: 200.0,
@@ -209,6 +215,36 @@ impl Default for Config {
 }
 
 impl Config {
+    /// `plugins` plus Mado's built-in panels — the AI panel (top-right,
+    /// `mado-claude`) and the browser — unless the user configured their own
+    /// plugin for that position or disabled the panel. `find_bin` resolves a
+    /// bundled binary name to a path; a built-in whose binary is missing is
+    /// skipped so its icon never points at nothing.
+    pub fn plugins_with_builtins(&self, find_bin: impl Fn(&str) -> Option<String>) -> Vec<PluginConfig> {
+        let mut out = self.plugins.clone();
+        let has = |pos: &str| self.plugins.iter().any(|p| p.position == pos);
+        if !self.disable_ai && !has("top-right") {
+            if let Some(cmd) = find_bin("mado-claude") {
+                out.push(PluginConfig {
+                    id: "ai".into(),
+                    command: cmd,
+                    kind: "pixel".into(),
+                    icon: "\u{F086}".into(),
+                    position: "top-right".into(),
+                });
+            }
+        }
+        if !self.disable_browser && !has("browser") {
+            // Command empty → browser opens DEFAULT_BROWSER_URL.
+            out.push(PluginConfig {
+                id: "browser".into(),
+                position: "browser".into(),
+                ..Default::default()
+            });
+        }
+        out
+    }
+
     /// Load from ~/.config/mado/config.toml. Missing file → silent defaults.
     /// Parse errors → print warning and use defaults.
     pub fn load() -> Self {
@@ -248,6 +284,46 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    // ── Built-in panels ───────────────────────────────────────────────────────
+
+    fn found(name: &str) -> Option<String> { Some(format!("/bin/{name}")) }
+    fn missing(_: &str) -> Option<String> { None }
+
+    #[test]
+    fn empty_config_gets_ai_and_browser() {
+        let ps = Config::default().plugins_with_builtins(found);
+        let ai = ps.iter().find(|p| p.position == "top-right").expect("ai panel");
+        assert_eq!(ai.command, "/bin/mado-claude");
+        assert_eq!(ai.kind, "pixel");
+        assert!(ps.iter().any(|p| p.position == "browser"));
+    }
+
+    #[test]
+    fn user_top_right_plugin_replaces_builtin_ai() {
+        let mut cfg = Config::default();
+        cfg.plugins.push(PluginConfig { id: "gemini".into(), command: "mado-ai".into(),
+            position: "top-right".into(), ..Default::default() });
+        let ps = cfg.plugins_with_builtins(found);
+        let tr: Vec<_> = ps.iter().filter(|p| p.position == "top-right").collect();
+        assert_eq!(tr.len(), 1);
+        assert_eq!(tr[0].id, "gemini");
+    }
+
+    #[test]
+    fn disable_flags_remove_builtins() {
+        let mut cfg = Config::default();
+        cfg.disable_ai = true;
+        cfg.disable_browser = true;
+        assert!(cfg.plugins_with_builtins(found).is_empty());
+    }
+
+    #[test]
+    fn missing_claude_binary_skips_ai_but_keeps_browser() {
+        let ps = Config::default().plugins_with_builtins(missing);
+        assert!(!ps.iter().any(|p| p.position == "top-right"));
+        assert!(ps.iter().any(|p| p.position == "browser"));
+    }
+
     use super::*;
 
     // ── parse_shortcut() ──────────────────────────────────────────────────────

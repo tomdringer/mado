@@ -749,6 +749,8 @@ fn main() {
                 "# disable_tasku      = false\n",
                 "# disable_priorities = false\n",
                 "# disable_workspaces = false\n",
+                "# disable_ai         = false  # built-in Claude panel (top-right)\n",
+                "# disable_browser    = false  # built-in browser panel\n",
                 "\n",
                 "# External sidebar plugins (any binary that renders ANSI to stdout):\n",
                 "# [[plugins]]\n",
@@ -978,7 +980,7 @@ fn main() {
         println!("mado: tasku not found");
     }
 
-    let all_plugins = config.plugins.clone();
+    let all_plugins = config.plugins_with_builtins(find_bundled_bin);
     let left_ext_plugins: Vec<_> = all_plugins.iter()
         .filter(|p| p.position.is_empty() || p.position == "left")
         .cloned().collect();
@@ -5254,6 +5256,21 @@ const REGISTRY_URL: &str =
 fn plugin_config_path() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     std::path::PathBuf::from(home).join(".config").join("mado").join("config.toml")
+}
+
+/// Locate a binary that ships with Mado (e.g. `mado-claude`): next to the
+/// running `mado` (cargo run / tarball / .app), then the packaged plugin dir,
+/// then $PATH.
+fn find_bundled_bin(name: &str) -> Option<String> {
+    let beside_exe = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|d| d.join(name)));
+    let candidates = beside_exe.into_iter()
+        .chain(std::iter::once(std::path::PathBuf::from("/usr/lib/mado/plugins").join(name)))
+        .chain(std::iter::once(plugins_dir().join(name)));
+    for c in candidates {
+        if c.is_file() { return Some(c.to_string_lossy().into_owned()); }
+    }
+    command_exists(name).then(|| name.to_string())
 }
 
 fn plugins_dir() -> std::path::PathBuf {
