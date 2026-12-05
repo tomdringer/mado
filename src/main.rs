@@ -1624,7 +1624,7 @@ fn main() {
                     if data.ends_with(b"\r\n") { data.truncate(data.len() - 2); }
                     else if data.ends_with(b"\n") { data.truncate(data.len() - 1); }
                     if !data.is_empty() {
-                        registry.borrow_mut().write_key(paste_id, &data);
+                        registry.borrow_mut().paste(paste_id, &data);
                     }
                     *pending_paste.borrow_mut() = None;
                 }

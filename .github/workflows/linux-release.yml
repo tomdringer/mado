@@ -35,6 +35,11 @@ jobs:
           ref: ${{ env.TAG }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      # libghostty-vt builds Ghostty's terminal core with Zig. Ghostty needs
+      # Zig 0.15.x exactly; keep this in sync with mise.toml.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
       - name: Install build dependencies
         run: |
           sudo apt-get update

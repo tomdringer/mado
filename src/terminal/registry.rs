@@ -1,7 +1,5 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-
-use vte::Parser;
 
 use slint::SharedPixelBuffer;
 
@@ -9,7 +7,6 @@ use crate::pane_tree::NodeId;
 use super::font::FontRaster;
 use super::pty_session::PtySession;
 use super::renderer::render_terminal;
-use super::terminal_state::{Cell, TerminalState, VteHandler, DEFAULT_FG, DEFAULT_BG};
 
 /// Compute the display title for a pane given its shell PID and CWD basename.
 /// Spawns `pgrep` + `ps` to detect a running foreground process; falls back to
@@ -136,41 +133,14 @@ pub fn get_foreground_md_file(pid: Option<u32>, cwd: Option<String>) -> Option<S
     Some(format!("{}/{}", base.trim_end_matches('/'), md_arg))
 }
 
-/// Emit one row of cells as 24-bit ANSI escape sequences into `out`.
-/// Trailing space-with-default-colors cells are trimmed. Color change escapes
-/// are suppressed when they match the previous row's last color (tracked via
-/// `prev_fg` / `prev_bg`), saving bytes in typical cases.
-fn emit_row(
-    cells: &[Cell],
-    out: &mut Vec<u8>,
-    prev_fg: &mut Option<[u8; 4]>,
-    prev_bg: &mut Option<[u8; 4]>,
-    cols: usize,
-) {
-    // Find the last non-blank cell so we don't emit trailing spaces.
-    let trim_end = cells.iter().rposition(|c| {
-        c.ch != ' ' || c.fg != DEFAULT_FG || c.bg != DEFAULT_BG
-    }).map(|i| i + 1).unwrap_or(0);
-
-    let limit = trim_end.min(cells.len()).min(cols);
-    for cell in &cells[..limit] {
-        if Some(cell.fg) != *prev_fg {
-            let [r, g, b, _] = cell.fg;
-            out.extend_from_slice(
-                format!("\x1b[38;2;{};{};{}m", r, g, b).as_bytes()
-            );
-            *prev_fg = Some(cell.fg);
-        }
-        if Some(cell.bg) != *prev_bg {
-            let [r, g, b, _] = cell.bg;
-            out.extend_from_slice(
-                format!("\x1b[48;2;{};{};{}m", r, g, b).as_bytes()
-            );
-            *prev_bg = Some(cell.bg);
-        }
-        // Encode the character as UTF-8.
-        let mut buf = [0u8; 4];
-        out.extend_from_slice(cell.ch.encode_utf8(&mut buf).as_bytes());
+/// Encode pasted text with libghostty (bracketed-paste markers, newline
+/// handling). Falls back to the raw bytes if encoding fails.
+fn encode_paste(data: &[u8], bracketed: bool) -> Vec<u8> {
+    let mut input = data.to_vec();
+    let mut out = vec![0u8; data.len() + 16];
+    match libghostty_vt::paste::encode(&mut input, bracketed, &mut out) {
+        Ok(n) => { out.truncate(n); out }
+        Err(_) => data.to_vec(),
     }
 }
 
@@ -259,8 +229,7 @@ impl TerminalRegistry {
     /// OSC 7 is emitted by Starship (configured by Mado) on every prompt,
     /// so it's accurate even inside subshells and over SSH.
     pub fn get_cwd(&self, id: NodeId) -> Option<String> {
-        let sess = self.sessions.get(&id)?;
-        sess.state.lock().ok()?.cwd.clone()
+        self.sessions.get(&id)?.term().cwd()
     }
 
     /// Shell PID for the session at `id`.
@@ -364,49 +333,11 @@ impl TerminalRegistry {
             _ => return,
         };
 
-        // Parse the snapshot ANSI through a *temporary* terminal state.
-        // This avoids injecting extra blank-row-generating sequences into the
-        // real session and prevents the banner from poisoning theme_bg detection.
-        let (cols, rows, _, _) = self.logical_to_cells(w, h);
-        let mut tmp = TerminalState::new(cols, rows);
-        {
-            let mut parser = Parser::new();
-            let mut handler = VteHandler(&mut tmp);
-            for &b in &banner_bytes {
-                parser.advance(&mut handler, b);
-            }
-        }
-
-        // Collect rows from the temp state: scrollback first (oldest→newest),
-        // then any visible-screen rows that contain actual content.
-        let mut to_inject: VecDeque<Vec<Cell>> = tmp.scrollback.clone();
-        for r in 0..tmp.rows {
-            let row_start = r * tmp.cols;
-            let row_end = row_start + tmp.cols;
-            if row_end <= tmp.cells.len() {
-                let row = &tmp.cells[row_start..row_end];
-                if row.iter().any(|c| c.ch != ' ' || c.fg != DEFAULT_FG || c.bg != DEFAULT_BG) {
-                    to_inject.push_back(row.to_vec());
-                }
-            }
-        }
-
-        if to_inject.is_empty() {
-            return;
-        }
-
-        // Prepend the restored rows to the real session's scrollback so the user
-        // can scroll up to see them. The real visible screen stays clean.
+        // Write the saved history into the new terminal and scroll it above
+        // the view, so the screen starts clean and the user can scroll up.
         if let Some(sess) = self.sessions.get(&id) {
-            if let Ok(mut st) = sess.state.lock() {
-                let existing: VecDeque<Vec<Cell>> = st.scrollback.drain(..).collect();
-                st.scrollback = to_inject;
-                st.scrollback.extend(existing);
-                while st.scrollback.len() > 3000 {
-                    st.scrollback.pop_front();
-                }
-                st.dirty = true;
-            }
+            sess.term().restore_history(&banner_bytes);
+            sess.dirty.store(true, Ordering::Relaxed);
         }
     }
 
@@ -468,8 +399,7 @@ impl TerminalRegistry {
     /// Cheap to call on the main thread — no process spawning.
     pub fn collect_title_inputs(&self) -> Vec<(NodeId, Option<u32>, Option<String>)> {
         self.sessions.iter().map(|(&id, sess)| {
-            let cwd_basename = sess.state.lock().ok()
-                .and_then(|st| st.cwd.clone())
+            let cwd_basename = sess.term().cwd()
                 .and_then(|cwd| {
                     std::path::Path::new(&cwd)
                         .file_name()
@@ -489,31 +419,41 @@ impl TerminalRegistry {
 
     pub fn resize(&mut self, id: NodeId, logical_w: f32, logical_h: f32) {
         let (cols, rows, pw, ph) = self.logical_to_cells(logical_w, logical_h);
+        let (cw, ch) = (self.font.cell_w, self.font.cell_h);
         if let Some(sess) = self.sessions.get_mut(&id) {
-            sess.resize(cols as u16, rows as u16, pw, ph);
+            sess.resize(cols as u16, rows as u16, pw, ph, cw, ch);
         }
     }
 
     /// Returns (cursor_col, cursor_row, cols, rows, in_alt_screen) for a pane.
     pub fn cursor_info(&self, id: NodeId) -> Option<(usize, usize, usize, usize, bool)> {
-        self.sessions.get(&id).and_then(|sess| {
-            sess.state.lock().ok().map(|st| {
-                (st.cursor_col, st.cursor_row, st.cols, st.rows, st.in_alt_screen)
-            })
+        self.sessions.get(&id).map(|sess| {
+            let t = sess.term();
+            let (col, row) = t.cursor();
+            (col, row, t.cols(), t.rows(), t.in_alt_screen())
         })
     }
 
     pub fn write_key(&mut self, id: NodeId, data: &[u8]) {
         if let Some(sess) = self.sessions.get_mut(&id) {
             // Jump back to live view when sending input so output is visible.
-            if let Ok(mut st) = sess.state.lock() {
-                if st.scroll_offset != 0 {
-                    st.scroll_offset = 0;
-                    st.dirty = true;
-                }
-            }
+            sess.term().scroll_to_bottom();
+            sess.dirty.store(true, Ordering::Relaxed);
             sess.write_input(data);
         }
+    }
+
+    /// Paste `data` into pane `id` the way Ghostty does: wrapped in
+    /// bracketed-paste markers (ESC[200~ … ESC[201~) when the running program
+    /// enabled mode 2004, so shells and editors know it was pasted rather than
+    /// typed; otherwise newlines are sent as carriage returns.
+    pub fn paste(&mut self, id: NodeId, data: &[u8]) {
+        let Some(sess) = self.sessions.get_mut(&id) else { return };
+        let bracketed = sess.term().bracketed_paste();
+        let bytes = encode_paste(data, bracketed);
+        sess.term().scroll_to_bottom();
+        sess.dirty.store(true, Ordering::Relaxed);
+        sess.write_input(&bytes);
     }
 
     /// Scroll a terminal's view by `delta_rows` rows.
@@ -523,9 +463,7 @@ impl TerminalRegistry {
     pub fn scroll(&mut self, id: NodeId, delta_rows: i32) {
         if delta_rows == 0 { return; }
         if let Some(sess) = self.sessions.get_mut(&id) {
-            let in_alt = sess.state.lock()
-                .map(|st| st.in_alt_screen)
-                .unwrap_or(false);
+            let in_alt = sess.term().in_alt_screen();
 
             if in_alt {
                 // Forward to the running app as cursor up/down sequences.
@@ -535,9 +473,7 @@ impl TerminalRegistry {
                     sess.write_input(seq);
                 }
             } else {
-                if let Ok(mut st) = sess.state.lock() {
-                    st.adjust_scroll_offset(delta_rows);
-                }
+                sess.term().scroll_view(delta_rows);
                 sess.dirty.store(true, Ordering::Relaxed);
             }
         }
@@ -554,15 +490,14 @@ impl TerminalRegistry {
 
     /// Consume and return any pending `open_file` path set by OSC 9001 for `id`.
     pub fn take_open_file(&self, id: NodeId) -> Option<String> {
-        let sess = self.sessions.get(&id)?;
-        sess.state.lock().ok()?.pending_open_file.take()
+        self.sessions.get(&id)?.term().take_open_file()
     }
 
     /// Return the current column count for a session (defaults to 80).
     #[allow(dead_code)]
     pub fn cols(&self, id: NodeId) -> usize {
         self.sessions.get(&id)
-            .and_then(|s| s.state.lock().ok().map(|st| st.cols))
+            .map(|s| s.term().cols())
             .unwrap_or(80)
     }
 
@@ -577,111 +512,41 @@ impl TerminalRegistry {
     /// count. Used for double-click word selection.
     pub fn display_row_chars(&self, id: NodeId, drow: usize) -> Vec<char> {
         let Some(sess) = self.sessions.get(&id) else { return Vec::new() };
-        let Ok(st) = sess.state.lock() else { return Vec::new() };
-        let sb_len = st.scrollback.len();
-        let virtual_row = (sb_len as isize) - (st.scroll_offset as isize) + (drow as isize);
-        if virtual_row < 0 {
-            vec![' '; st.cols]
-        } else if (virtual_row as usize) < sb_len {
-            let mut ch: Vec<char> = st.scrollback[virtual_row as usize].iter().map(|c| c.ch).collect();
-            ch.resize(st.cols, ' ');
-            ch
-        } else {
-            let screen_row = (virtual_row as usize) - sb_len;
-            if screen_row < st.rows {
-                st.cells[screen_row * st.cols..(screen_row + 1) * st.cols].iter().map(|c| c.ch).collect()
-            } else {
-                vec![' '; st.cols]
-            }
-        }
+        sess.term().row_chars(drow)
     }
 
     /// Extract the text covered by `sel` (already normalized, in display-row space)
     /// from the session's scrollback + screen buffer.
     pub fn get_selection_text(&self, id: NodeId, sel: ((usize, usize), (usize, usize))) -> String {
-        let sess = match self.sessions.get(&id) {
-            Some(s) => s,
-            None => return String::new(),
-        };
-        let st = match sess.state.lock() {
-            Ok(s) => s,
-            Err(_) => return String::new(),
-        };
-
+        let Some(sess) = self.sessions.get(&id) else { return String::new() };
+        let term = sess.term();
         let ((c0, r0), (c1, r1)) = sel;
-        let sb_len = st.scrollback.len();
-        let scroll_offset = st.scroll_offset;
         let mut text = String::new();
-
         for drow in r0..=r1 {
-            let virtual_row = (sb_len as isize) - (scroll_offset as isize) + (drow as isize);
-
-            let row_chars: Vec<char> = if virtual_row < 0 {
-                vec![' '; st.cols]
-            } else if (virtual_row as usize) < sb_len {
-                let cells = &st.scrollback[virtual_row as usize];
-                let mut ch: Vec<char> = cells.iter().map(|c| c.ch).collect();
-                ch.resize(st.cols, ' ');
-                ch
-            } else {
-                let screen_row = (virtual_row as usize) - sb_len;
-                if screen_row < st.rows {
-                    st.cells[screen_row * st.cols..(screen_row + 1) * st.cols]
-                        .iter().map(|c| c.ch).collect()
-                } else {
-                    vec![' '; st.cols]
-                }
-            };
-
+            let row_chars = term.row_chars(drow);
+            if row_chars.is_empty() { continue; }
             let start_col = if drow == r0 { c0 } else { 0 };
-            let end_col   = if drow == r1 { c1 } else { st.cols.saturating_sub(1) };
-            let end_col   = end_col.min(row_chars.len().saturating_sub(1));
-
-            if start_col < row_chars.len() {
+            let end_col = if drow == r1 { c1 } else { row_chars.len() - 1 };
+            let end_col = end_col.min(row_chars.len() - 1);
+            if start_col <= end_col {
                 let line: String = row_chars[start_col..=end_col].iter().collect();
-                if drow < r1 {
-                    text.push_str(line.trim_end_matches(' '));
-                    text.push('\n');
-                } else {
-                    text.push_str(line.trim_end_matches(' '));
-                }
+                text.push_str(line.trim_end_matches(' '));
             }
+            if drow < r1 { text.push('\n'); }
         }
-
         text
     }
 
-    /// Capture the last `max_scroll_rows` rows of scrollback for `id` as ANSI
-    /// escape bytes, then base64-encode the result. Returns `None` for
-    /// alt-screen panes (nvim, helix, etc.) whose content is transient.
-    ///
-    /// The bytes are later parsed through a *temporary* TerminalState in
-    /// `spawn_with_optional_banner`; the resulting scrollback rows are injected
-    /// directly into the new session. No push-to-scrollback newlines are emitted
-    /// here — those would create blank rows in the restored session.
+    /// Capture the last `max_scroll_rows` lines of the pane (screen plus
+    /// scrollback) as VT bytes, base64-encoded, for restoring the pane's
+    /// history when its workspace is reopened. `None` for alt-screen panes
+    /// (nvim, helix, etc.) whose content is transient.
     pub fn snapshot_ansi(&self, id: NodeId, max_scroll_rows: usize) -> Option<String> {
-        let sess = self.sessions.get(&id)?;
-        let st = sess.state.lock().ok()?;
-
-        if st.in_alt_screen {
-            return None;
-        }
-
         const MAX_BYTES: usize = 64 * 1024;
-
-        let mut out: Vec<u8> = Vec::with_capacity(8 * 1024);
-        let mut prev_fg: Option<[u8; 4]> = None;
-        let mut prev_bg: Option<[u8; 4]> = None;
-
-        let sb_len = st.scrollback.len();
-        let skip = sb_len.saturating_sub(max_scroll_rows);
-        for row in st.scrollback.iter().skip(skip) {
-            emit_row(row, &mut out, &mut prev_fg, &mut prev_bg, st.cols);
-            out.extend_from_slice(b"\r\n");
-            if out.len() >= MAX_BYTES { break; }
+        let mut out = self.sessions.get(&id)?.term().snapshot_vt(max_scroll_rows)?;
+        if out.len() > MAX_BYTES {
+            out.drain(..out.len() - MAX_BYTES);
         }
-        out.truncate(MAX_BYTES);
-
         use base64::Engine as _;
         Some(base64::engine::general_purpose::STANDARD.encode(&out))
     }
@@ -704,6 +569,13 @@ impl TerminalRegistry {
         selection: Option<(NodeId, ((usize, usize), (usize, usize)))>,
         skip_render: Option<NodeId>,
     ) -> Vec<(NodeId, SharedPixelBuffer<slint::Rgba8Pixel>)> {
+        // Keep background projects' terminals current, so their programs get
+        // replies to terminal queries and their output doesn't pile up.
+        for park in self.parked.values() {
+            for sess in park.values() {
+                drop(sess.term());
+            }
+        }
         let font = &self.font;
         self.sessions.iter_mut()
             .filter_map(|(id, sess)| {
@@ -715,7 +587,8 @@ impl TerminalRegistry {
                     let sel = selection.and_then(|(sid, range)| {
                         if sid == *id { Some(range) } else { None }
                     });
-                    render_terminal(&sess.state, font, true, sel, sess.phys_w, sess.phys_h)
+                    let (pw, ph) = (sess.phys_w, sess.phys_h);
+                    render_terminal(&mut sess.term(), font, sel, pw, ph)
                         .map(|buf| (*id, buf))
                 } else {
                     None
@@ -741,24 +614,8 @@ impl TerminalRegistry {
     /// Used to re-center the welcome banner after the window is resized before
     /// the user has typed anything.
     pub fn reinject_banner(&self, id: NodeId, banner: &[u8]) {
-        use super::terminal_state::VteHandler;
         if let Some(sess) = self.sessions.get(&id) {
-            if let Ok(mut st) = sess.state.lock() {
-                // Clear every visible cell without touching scrollback.
-                let blank = super::terminal_state::Cell::default();
-                for cell in &mut st.cells {
-                    *cell = blank.clone();
-                }
-                st.cursor_col = 0;
-                st.cursor_row = 0;
-                st.dirty = true;
-                // Re-process the banner with updated padding for the current cols.
-                let mut parser = Parser::new();
-                let mut handler = VteHandler(&mut *st);
-                for &b in banner {
-                    parser.advance(&mut handler, b);
-                }
-            }
+            sess.term().redraw_banner(banner);
             sess.dirty.store(true, Ordering::Relaxed);
         }
     }
@@ -783,5 +640,20 @@ impl TerminalRegistry {
         let cw = self.font.cell_w.max(1);
         let ch = self.font.cell_h.max(1);
         ((phys_w / cw).max(1), (phys_h / ch).max(1), phys_w.max(1), phys_h.max(1))
+    }
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::encode_paste;
+
+    #[test]
+    fn bracketed_paste_wraps_in_markers() {
+        assert_eq!(encode_paste(b"ls -la", true), b"\x1b[200~ls -la\x1b[201~".to_vec());
+    }
+
+    #[test]
+    fn plain_paste_sends_newlines_as_carriage_returns() {
+        assert_eq!(encode_paste(b"echo a\necho b", false), b"echo a\recho b".to_vec());
     }
 }

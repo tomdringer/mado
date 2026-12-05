@@ -1,5 +1,5 @@
 pub mod font;
-pub mod terminal_state;
+pub mod ghostty_term;
 pub mod pty_session;
 pub mod renderer;
 pub mod registry;
