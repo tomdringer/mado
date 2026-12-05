@@ -669,6 +669,52 @@ fn apply_starship_theme(t: &theme::Theme) {
     }
 }
 
+/// The editor to open config files with: `editor` from config.toml, else
+/// `$VISUAL`, else `$EDITOR`, else `vi`. Blank values are skipped.
+fn editor_command(configured: &str) -> String {
+    [configured.to_string(),
+     std::env::var("VISUAL").unwrap_or_default(),
+     std::env::var("EDITOR").unwrap_or_default()]
+        .into_iter()
+        .map(|e| e.trim().to_string())
+        .find(|e| !e.is_empty())
+        .unwrap_or_else(|| "vi".into())
+}
+
+/// Open `path` in `editor` and wait for it to close. The editor is run
+/// through `sh`, as git does, so values with arguments or quoting work
+/// (e.g. Omarchy's `EDITOR="omarchy-launch-editor --inline"`).
+fn launch_editor(editor: &str, path: &std::path::Path) -> std::io::Result<std::process::ExitStatus> {
+    editor_shell_command(editor, path).status()
+}
+
+fn editor_shell_command(editor: &str, path: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c").arg(format!("{editor} \"$@\"")).arg("sh").arg(path);
+    cmd
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+
+    #[test]
+    fn editor_with_arguments_gets_them_plus_the_file() {
+        let out = editor_shell_command("printf '%s|'", std::path::Path::new("/tmp/a b.toml"))
+            .output().expect("sh runs");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "/tmp/a b.toml|");
+        let out = editor_shell_command("printf '%s|' --inline", std::path::Path::new("/x"))
+            .output().expect("sh runs");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "--inline|/x|");
+    }
+
+    #[test]
+    fn configured_editor_wins_and_blank_is_skipped() {
+        assert_eq!(editor_command("  hx  "), "hx");
+        assert_ne!(editor_command("   "), "");
+    }
+}
+
 /// Build the welcome banner as raw bytes ready to inject into a TerminalState.
 /// `cols` is the terminal width so the block can be centred.
 fn welcome_banner(cols: usize, t: &theme::Theme) -> Vec<u8> {
@@ -763,16 +809,8 @@ fn main() {
             let _ = std::fs::write(&projects_path, defaults);
         }
         let cfg = config::Config::load();
-        let editor = if !cfg.editor.is_empty() {
-            cfg.editor.clone()
-        } else {
-            std::env::var("VISUAL")
-                .or_else(|_| std::env::var("EDITOR"))
-                .unwrap_or_else(|_| "vi".into())
-        };
-        std::process::Command::new(&editor)
-            .arg(&projects_path)
-            .status()
+        let editor = editor_command(&cfg.editor);
+        launch_editor(&editor, std::path::Path::new(&projects_path))
             .unwrap_or_else(|e| {
                 eprintln!("mado: could not launch editor '{editor}': {e}");
                 std::process::ExitStatus::default()
@@ -840,17 +878,9 @@ fn main() {
         }
 
         let cfg = Config::load();
-        let editor = if !cfg.editor.is_empty() {
-            cfg.editor.clone()
-        } else {
-            std::env::var("VISUAL")
-                .or_else(|_| std::env::var("EDITOR"))
-                .unwrap_or_else(|_| "vi".into())
-        };
+        let editor = editor_command(&cfg.editor);
 
-        std::process::Command::new(&editor)
-            .arg(&config_path)
-            .status()
+        launch_editor(&editor, std::path::Path::new(&config_path))
             .unwrap_or_else(|e| {
                 eprintln!("mado: could not launch editor '{editor}': {e}");
                 std::process::exit(1);
@@ -896,17 +926,9 @@ fn main() {
         }
 
         let cfg = Config::load();
-        let editor = if !cfg.editor.is_empty() {
-            cfg.editor.clone()
-        } else {
-            std::env::var("VISUAL")
-                .or_else(|_| std::env::var("EDITOR"))
-                .unwrap_or_else(|_| "vi".into())
-        };
+        let editor = editor_command(&cfg.editor);
 
-        std::process::Command::new(&editor)
-            .arg(&projects_path)
-            .status()
+        launch_editor(&editor, std::path::Path::new(&projects_path))
             .unwrap_or_else(|e| {
                 eprintln!("mado: could not launch editor '{editor}': {e}");
                 std::process::exit(1);
