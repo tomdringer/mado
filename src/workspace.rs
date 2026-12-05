@@ -64,7 +64,10 @@ fn parse_project_paths(content: &str) -> HashMap<String, String> {
         Err(e) => { eprintln!("mado: could not parse projects.toml: {e}"); return HashMap::new(); }
     };
     table.into_iter().filter_map(|(section, val)| {
-        let path = val.get("path")?.as_str()?.to_string();
+        let path = val.get("path")?.as_str()?.trim().to_string();
+        // The generated file ships with `path = ""` placeholders; treat those
+        // as unset so the project falls back to $HOME instead of "".
+        if path.is_empty() { return None; }
         // If `project` is set, use the Tasku project name as key so
         // name-based fallback lookup works. Otherwise use the section name.
         let key = val.get("project")
@@ -73,6 +76,55 @@ fn parse_project_paths(content: &str) -> HashMap<String, String> {
             .unwrap_or(section);
         Some((key, path))
     }).collect()
+}
+
+/// The commented header written at the top of a new projects.toml.
+const PROJECTS_TEMPLATE_HEADER: &str = concat!(
+    "# Mado project config\n",
+    "#\n",
+    "# Set a default project to activate on launch (optional):\n",
+    "# default = \"MDO\"\n",
+    "#\n",
+    "# Each section maps a Tasku project code to its settings.\n",
+    "# All fields except [CODE] are optional.\n",
+    "#\n",
+    "# [MDO]\n",
+    "# path    = \"/home/you/Projects/mado\"  # root directory for new panes\n",
+    "# icon    = \"terminal\"                 # workspace tile icon\n",
+    "# task    = \"cargo run\"                # command for the bottom-bar runner\n",
+    "# deploy  = \"fly deploy\"               # command for the deploy button\n",
+    "# url     = \"http://localhost:3000\"    # URL for the browser globe button\n",
+    "# project = \"Mado\"                     # override: match a Tasku project by name\n",
+);
+
+/// Build a new projects.toml: the commented header plus one section per
+/// Tasku project (`(code, name)`), each with an empty `path` to fill in.
+/// Projects without a code, and repeated codes, are skipped.
+pub fn projects_template(projects: &[(String, String)]) -> String {
+    let mut out = PROJECTS_TEMPLATE_HEADER.to_string();
+    let mut seen = std::collections::HashSet::new();
+    for (code, name) in projects {
+        let code = code.trim();
+        if code.is_empty() || !seen.insert(code.to_string()) { continue; }
+        out.push_str(&format!("\n# {name}\n[{code}]\npath = \"\"\n"));
+    }
+    out
+}
+
+/// Create ~/.config/mado/projects.toml on first launch if it doesn't exist.
+/// Done at launch rather than install time because system packages
+/// (pacman, .deb) install as root and can't write the user's home.
+/// Returns true if the file was created.
+pub fn ensure_projects_file(projects: &[FetchedProject]) -> bool {
+    let file = config_dir().join("projects.toml");
+    if file.exists() { return false; }
+    let pairs: Vec<(String, String)> = projects.iter()
+        .map(|p| (p.code.clone(), p.name.clone())).collect();
+    let _ = fs::create_dir_all(config_dir());
+    match fs::write(&file, projects_template(&pairs)) {
+        Ok(()) => { eprintln!("mado: created {}", file.display()); true }
+        Err(e) => { eprintln!("mado: could not create {}: {e}", file.display()); false }
+    }
 }
 
 pub fn load_project_paths() -> HashMap<String, String> {
@@ -659,6 +711,31 @@ mod tests {
         // Just verify it doesn't panic when config dir doesn't exist
         // (actual HOME varies by environment, result is non-deterministic)
         let _ = load_project_paths();
+    }
+
+    // ── projects_template() ──────────────────────────────────────────────────
+
+    #[test]
+    fn template_has_a_section_per_project_with_empty_path() {
+        let t = projects_template(&[("MDO".into(), "Mado".into()), ("MBR".into(), "Mado Browser".into())]);
+        assert!(t.starts_with("# Mado project config"));
+        assert!(t.contains("# Mado\n[MDO]\npath = \"\"\n"));
+        assert!(t.contains("# Mado Browser\n[MBR]\npath = \"\"\n"));
+        assert!(t.parse::<toml::Table>().is_ok(), "generated file must be valid TOML");
+    }
+
+    #[test]
+    fn template_skips_empty_and_duplicate_codes() {
+        let t = projects_template(&[("".into(), "No code".into()), ("MDO".into(), "Mado".into()), ("MDO".into(), "Dup".into())]);
+        assert_eq!(t.matches("\n[MDO]\n").count(), 1, "one real section (the header only mentions it in a comment)");
+        assert!(!t.contains("No code"));
+    }
+
+    #[test]
+    fn empty_placeholder_paths_are_ignored() {
+        let t = projects_template(&[("MDO".into(), "Mado".into())]);
+        assert!(parse_project_paths(&t).is_empty());
+        assert!(parse_project_paths("[MDO]\npath = \"  \"\n").is_empty());
     }
 
     // ── parse_project_paths() ────────────────────────────────────────────────
