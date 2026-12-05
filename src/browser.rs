@@ -286,6 +286,9 @@ mod offscreen_impl {
     pub struct NativeBrowser {
         plugin: RefCell<PixelPlugin>,
         scale:  Cell<f32>,
+        /// Parity with macOS. The helper loads `initial_url` at spawn, so this
+        /// starts true and the "load default URL on first show" path is a no-op.
+        pub has_loaded: Cell<bool>,
     }
 
     /// Prefer the helper installed next to the running `mado` binary (cargo
@@ -311,7 +314,7 @@ mod offscreen_impl {
             if plugin.is_none() {
                 eprintln!("mado: could not start browser helper '{}' — is it installed?", helper.display());
             }
-            let browser = NativeBrowser { plugin: RefCell::new(plugin?), scale: Cell::new(scale) };
+            let browser = NativeBrowser { plugin: RefCell::new(plugin?), scale: Cell::new(scale), has_loaded: Cell::new(true) };
             // Start hidden, like the macOS WKWebView; the panel toggle shows it.
             browser.set_visible(false);
             Some(browser)
@@ -341,6 +344,7 @@ mod offscreen_impl {
         }
 
         pub fn load_url(&self, url: &str) {
+            self.has_loaded.set(true);
             self.plugin.borrow_mut().send_navigate(url);
         }
 
