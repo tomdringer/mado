@@ -51,6 +51,9 @@ pub struct TerminalState {
     /// Window title reported by the running process via OSC 0 or OSC 2.
     /// nvim sets this to e.g. "filename.md - NVIM".
     pub window_title: Option<String>,
+    /// IRM (CSI 4 h / CSI 4 l): when set, printed characters shift the rest of
+    /// the line right instead of overwriting it.
+    pub insert_mode: bool,
 }
 
 impl TerminalState {
@@ -76,6 +79,7 @@ impl TerminalState {
             in_alt_screen: false,
             pending_open_file: None,
             window_title: None,
+            insert_mode: false,
         }
     }
 
@@ -120,9 +124,28 @@ impl TerminalState {
             self.cursor_col = 0;
             self.newline();
         }
+        if self.insert_mode {
+            self.insert_blanks(1);
+        }
         let idx = self.cell_idx(self.cursor_col, self.cursor_row);
         self.cells[idx] = Cell { ch, fg: self.cur_fg, bg: self.cur_bg };
         self.cursor_col += 1;
+        self.dirty = true;
+    }
+
+    /// ICH: shift the cells from the cursor to the end of the line right by
+    /// `n`, filling the gap with blanks. Cells pushed past the edge are lost.
+    fn insert_blanks(&mut self, n: usize) {
+        let cols = self.cols;
+        let col = self.cursor_col.min(cols);
+        if col >= cols { return; }
+        let n = n.min(cols - col);
+        let start = self.cursor_row * cols;
+        let line = &mut self.cells[start + col..start + cols];
+        line.rotate_right(n);
+        for cell in &mut line[..n] {
+            *cell = Cell { ch: ' ', fg: self.cur_fg, bg: self.cur_bg };
+        }
         self.dirty = true;
     }
 
@@ -312,6 +335,42 @@ mod tests {
     }
 
     // ── put_char ──────────────────────────────────────────────────────────────
+
+    fn feed(st: &mut TerminalState, bytes: &[u8]) {
+        let mut parser = vte::Parser::new();
+        let mut h = VteHandler(st);
+        for &b in bytes { parser.advance(&mut h, b); }
+    }
+
+    fn row_text(st: &TerminalState, row: usize) -> String {
+        st.cells[row * st.cols..(row + 1) * st.cols].iter().map(|c| c.ch).collect::<String>()
+            .trim_end().to_string()
+    }
+
+    #[test]
+    fn ich_inserts_blanks_and_shifts_line_right() {
+        let mut st = make(10, 2);
+        feed(&mut st, b"abcdef\x1b[1;3H\x1b[2@");
+        assert_eq!(row_text(&st, 0), "ab  cdef");
+        assert_eq!(st.cursor_col, 2, "ICH must not move the cursor");
+    }
+
+    #[test]
+    fn ich_drops_cells_pushed_past_the_edge() {
+        let mut st = make(5, 1);
+        feed(&mut st, b"abcde\x1b[1;2H\x1b[2@");
+        assert_eq!(row_text(&st, 0), "a  bc");
+    }
+
+    #[test]
+    fn insert_mode_typing_mid_line_inserts_instead_of_overwriting() {
+        // What a shell does after recalling history and moving the cursor left.
+        let mut st = make(20, 1);
+        feed(&mut st, b"echo hllo\x1b[1;7H\x1b[4hX\x1b[4l");
+        assert_eq!(row_text(&st, 0), "echo hXllo");
+        feed(&mut st, b"Y");
+        assert_eq!(row_text(&st, 0), "echo hXYlo", "after IRM reset, typing overwrites again");
+    }
 
     #[test]
     fn put_char_places_char_at_cursor() {
@@ -756,6 +815,15 @@ impl<'a> Perform for VteHandler<'a> {
                     }
                 }
                 st.dirty = true;
+            }
+            '@' if _intermediates.is_empty() => { // insert blank characters (ICH)
+                st.insert_blanks(p0.max(1) as usize);
+            }
+            'h' if _intermediates.is_empty() => { // ANSI mode set
+                if p.contains(&4) { st.insert_mode = true; } // IRM
+            }
+            'l' if _intermediates.is_empty() => { // ANSI mode reset
+                if p.contains(&4) { st.insert_mode = false; }
             }
             'G' => { // cursor column absolute (CHA) — used by interactive prompts
                 let col = p0.saturating_sub(1) as usize;
