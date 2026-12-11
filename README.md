@@ -118,6 +118,21 @@ kind     = "pixel"
 position = "right"
 ```
 
+`kind` sets how Mado runs the plugin:
+
+| `kind` | What Mado does |
+|---|---|
+| `"pixel"` | Runs it as a native UI panel, drawn with the pixel frame protocol |
+| `"terminal"` (or leave it out) | Runs it in a terminal; the plugin draws ANSI text |
+
+Some plugins support both. The clock, for example, draws large text clock digits in terminal mode. To switch, change `kind` and restart Mado, or pick one when you install:
+
+```sh
+mado plugin install clock --kind terminal
+```
+
+A plugin lists the kinds it supports in its `mado-plugin.json`: `"kind"` is the default and `"kinds"` lists every mode it can run in, e.g. `{"kind": "pixel", "kinds": ["pixel", "terminal"]}`.
+
 See the [Plugins wiki page](https://github.com/tomdringer/mado/wiki/Plugins) for the full protocol specification.
 
 ## License
