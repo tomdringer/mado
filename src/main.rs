@@ -857,10 +857,12 @@ fn main() {
                 "# disable_ai         = false  # built-in Claude panel (top-right)\n",
                 "# disable_browser    = false  # built-in browser panel\n",
                 "\n",
-                "# External sidebar plugins (any binary that renders ANSI to stdout):\n",
+                "# External sidebar plugins:\n",
                 "# [[plugins]]\n",
                 "# id      = \"clock\"       # label shown in the sidebar\n",
                 "# command = \"mado-clock\"  # binary on $PATH or absolute path\n",
+                "# kind    = \"pixel\"       # \"pixel\" (native UI) or \"terminal\" (ANSI text in a PTY)\n",
+                "#                          # default \"terminal\"; plugins such as mado-clock support both\n",
                 "\n",
                 "# AI assistant panel (top-right). Mado ships with a Claude plugin.\n",
                 "# To use a different provider, swap the command for any AI CLI:\n",
@@ -940,11 +942,13 @@ fn main() {
     if args.get(1).map(|s| s.as_str()) == Some("plugin") {
         match args.get(2).map(|s| s.as_str()) {
             Some("install") => {
-                let name = match args.get(3) {
-                    Some(s) => s.as_str(),
-                    None => { eprintln!("usage: mado plugin install <name|org/repo>"); std::process::exit(1); }
-                };
-                plugin_install(name);
+                let usage = "usage: mado plugin install <name|org/repo> [--kind pixel|terminal]";
+                let (name, kind) = parse_install_args(&args[3..]).unwrap_or_else(|e| {
+                    if !e.is_empty() { eprintln!("mado: {e}"); }
+                    eprintln!("{usage}");
+                    std::process::exit(1);
+                });
+                plugin_install(&name, kind.as_deref());
             }
             Some("add") => {
                 let id = match args.get(3) {
@@ -5618,7 +5622,8 @@ usage: mado                            open Mado
        mado config [plugin-id]         edit config.toml, or a plugin's config
        mado projects                   edit projects.toml
        mado plugin list                list installed plugins
-       mado plugin install <name>      install a plugin from its GitHub release
+       mado plugin install <name> [--kind pixel|terminal]
+                                       install a plugin from its GitHub release
        mado plugin update <name>       update an installed plugin
        mado plugin add <id> <command>  register a local plugin
        mado plugin remove <id>         unregister a plugin
@@ -5763,7 +5768,67 @@ fn extract_checksum(release: &serde_json::Value, asset_name: &str) -> Option<Str
     None
 }
 
-fn plugin_install(name: &str) {
+/// Parse `<name> [--kind pixel|terminal]` (also `--kind=terminal`).
+/// Err("") means plain usage error.
+fn parse_install_args(args: &[String]) -> Result<(String, Option<String>), String> {
+    let mut name: Option<String> = None;
+    let mut kind: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let value = if a == "--kind" {
+            i += 1;
+            Some(args.get(i).ok_or("--kind needs a value: pixel or terminal")?.clone())
+        } else {
+            a.strip_prefix("--kind=").map(str::to_string)
+        };
+        if let Some(v) = value {
+            let v = v.trim().to_lowercase();
+            if !config::PLUGIN_KINDS.contains(&v.as_str()) {
+                return Err(format!("unknown kind '{v}' — use pixel or terminal"));
+            }
+            kind = Some(v);
+        } else if a.starts_with('-') {
+            return Err(format!("unknown option '{a}'"));
+        } else if name.is_none() {
+            name = Some(a.clone());
+        } else {
+            return Err(String::new());
+        }
+        i += 1;
+    }
+    name.map(|n| (n, kind)).ok_or_else(String::new)
+}
+
+/// Kinds a plugin supports, from its mado-plugin.json: `kinds` if present,
+/// else its single `kind`, else terminal. The first entry is the default.
+fn manifest_kinds(manifest: &serde_json::Value) -> Vec<String> {
+    let norm = |s: &str| {
+        let s = s.trim().to_lowercase();
+        if s.is_empty() { "terminal".to_string() } else { s }
+    };
+    let mut kinds: Vec<String> = manifest["kinds"].as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).map(norm).collect())
+        .unwrap_or_default();
+    let default = norm(manifest["kind"].as_str().unwrap_or(""));
+    // `kind` is the default: put it first.
+    kinds.retain(|k| *k != default);
+    kinds.insert(0, default);
+    kinds
+}
+
+/// The kind to register: the one asked for (if the plugin supports it), else
+/// the plugin's default.
+fn choose_kind(manifest: &serde_json::Value, requested: Option<&str>) -> Result<String, String> {
+    let kinds = manifest_kinds(manifest);
+    match requested {
+        None => Ok(kinds[0].clone()),
+        Some(k) if kinds.iter().any(|s| s == k) => Ok(k.to_string()),
+        Some(k) => Err(format!("this plugin doesn't support kind '{k}' (supports: {})", kinds.join(", "))),
+    }
+}
+
+fn plugin_install(name: &str, requested_kind: Option<&str>) {
     // 1. Resolve to org/repo
     print!("resolving '{name}'... ");
     let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -5784,6 +5849,18 @@ fn plugin_install(name: &str) {
     let repo_bin = repo.split('/').last().unwrap_or(id);
 
     println!("found {repo}");
+
+    // Read mado-plugin.json first, so a bad --kind fails before downloading.
+    let meta_url = format!("https://raw.githubusercontent.com/{repo}/HEAD/mado-plugin.json");
+    let manifest: serde_json::Value = curl_get(&meta_url)
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let kind = choose_kind(&manifest, requested_kind).unwrap_or_else(|e| {
+        eprintln!("mado: {e}");
+        std::process::exit(1);
+    });
+    let icon = manifest["icon"].as_str().unwrap_or("").to_string();
 
     // 2. Fetch latest GitHub release
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
@@ -5871,22 +5948,15 @@ fn plugin_install(name: &str) {
         }
     }
 
-    // 6. Fetch mado-plugin.json to determine kind and icon
-    let meta_url = format!("https://raw.githubusercontent.com/{repo}/HEAD/mado-plugin.json");
-    let (kind, icon) = curl_get(&meta_url)
-        .ok()
-        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
-        .map(|v| (
-            v["kind"].as_str().unwrap_or("").to_string(),
-            v["icon"].as_str().unwrap_or("").to_string(),
-        ))
-        .unwrap_or_default();
-
     // 7. Register in config (id + absolute path as command + kind + icon)
     let command = dest.to_string_lossy();
     plugin_register(id, &command, &kind, &icon);
 
-    println!("installed '{id}'");
+    let others: Vec<String> = manifest_kinds(&manifest).into_iter().filter(|k| *k != kind).collect();
+    println!("installed '{id}' ({kind})");
+    if !others.is_empty() {
+        println!("      also supports: {} — change `kind` in config.toml to switch", others.join(", "));
+    }
     restart_mado();
 }
 
@@ -6017,7 +6087,7 @@ fn plugin_register(id: &str, command: &str, kind: &str, icon: &str) {
         std::process::exit(1);
     }
 
-    let kind_line = if kind == "pixel" { "kind    = \"pixel\"\n".to_string() } else { String::new() };
+    let kind_line = if config::PLUGIN_KINDS.contains(&kind) { format!("kind    = \"{kind}\"\n") } else { String::new() };
     let icon_line = if !icon.is_empty() { format!("icon    = \"{icon}\"\n") } else { String::new() };
     let block = format!("\n[[plugins]]\nid      = \"{id}\"\ncommand = \"{command}\"\n{kind_line}{icon_line}");
     use std::io::Write as _;
@@ -6089,7 +6159,8 @@ fn plugin_list() {
         return;
     }
     for p in &cfg.plugins {
-        println!("{:<20} {}", p.id, p.command);
+        let kind = if p.kind.is_empty() { "terminal" } else { p.kind.as_str() };
+        println!("{:<20} {:<9} {}", p.id, kind, p.command);
     }
 }
 
@@ -6151,7 +6222,39 @@ fn copy_on_select(registry: &TerminalRegistry, id: NodeId, norm: ((usize, usize)
 
 #[cfg(test)]
 mod plugin_cli_tests {
-    use super::{command_exists, lookup_registry, normalize_plugin_name};
+    use super::{choose_kind, command_exists, lookup_registry, manifest_kinds, normalize_plugin_name, parse_install_args};
+
+    fn strs(v: &[&str]) -> Vec<String> { v.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn install_args_take_an_optional_kind() {
+        assert_eq!(parse_install_args(&strs(&["clock"])), Ok(("clock".into(), None)));
+        assert_eq!(parse_install_args(&strs(&["clock", "--kind", "Terminal"])),
+                   Ok(("clock".into(), Some("terminal".into()))));
+        assert_eq!(parse_install_args(&strs(&["--kind=pixel", "clock"])),
+                   Ok(("clock".into(), Some("pixel".into()))));
+        assert!(parse_install_args(&strs(&["clock", "--kind", "ansi"])).unwrap_err().contains("unknown kind"));
+        assert!(parse_install_args(&strs(&["clock", "--kind"])).is_err());
+        assert!(parse_install_args(&strs(&[])).is_err());
+        assert!(parse_install_args(&strs(&["a", "b"])).is_err());
+    }
+
+    #[test]
+    fn manifest_kinds_put_the_default_first() {
+        let both = serde_json::json!({"kind": "pixel", "kinds": ["terminal", "pixel"]});
+        assert_eq!(manifest_kinds(&both), ["pixel", "terminal"]);
+        assert_eq!(manifest_kinds(&serde_json::json!({"kind": "pixel"})), ["pixel"]);
+        assert_eq!(manifest_kinds(&serde_json::Value::Null), ["terminal"]);
+    }
+
+    #[test]
+    fn choose_kind_checks_the_plugin_supports_it() {
+        let both = serde_json::json!({"kind": "pixel", "kinds": ["pixel", "terminal"]});
+        let pixel_only = serde_json::json!({"kind": "pixel"});
+        assert_eq!(choose_kind(&both, None).unwrap(), "pixel");
+        assert_eq!(choose_kind(&both, Some("terminal")).unwrap(), "terminal");
+        assert!(choose_kind(&pixel_only, Some("terminal")).unwrap_err().contains("supports: pixel"));
+    }
 
     fn registry() -> serde_json::Value {
         serde_json::json!({
