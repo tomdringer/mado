@@ -11,6 +11,9 @@ export component PaneView inherits Rectangle {
     in property <color> theme-pane-toolbar: #1e293b;
     in property <color> theme-focus-border: #7aa2f7;
     in property <color> theme-active-dot:   #22c55e;
+    in property <color> theme-text-primary: #f1f5f9;
+    in property <color> theme-text-muted:   #64748b;
+    in property <color> theme-card-border:  #334155;
 
     callback split-horizontal();
     callback split-vertical();
@@ -180,10 +183,10 @@ export component PaneView inherits Rectangle {
             padding-top: 4px;
             padding-bottom: 4px;
 
-            // Active pane indicator — green when focused, dim gray when not
+            // Active pane indicator — green when focused, the theme border colour when not
             Text {
                 text: "●";
-                color: root.is-focused ? root.theme-active-dot : #3a3a4a;
+                color: root.is-focused ? root.theme-active-dot : root.theme-card-border;
                 font-family: "Hack Nerd Font Mono";
                 font-size: 18px;
                 vertical-alignment: center;
@@ -193,7 +196,7 @@ export component PaneView inherits Rectangle {
             // Pane title — foreground process name or CWD basename
             if root.pane-title != "": Text {
                 text: root.pane-title;
-                color: root.is-focused ? #aaaaaa : #555555;
+                color: root.is-focused ? root.theme-text-primary : root.theme-text-muted;
                 font-family: "Hack Nerd Font Mono";
                 font-size: 11px;
                 vertical-alignment: center;
