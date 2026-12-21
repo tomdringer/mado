@@ -4,6 +4,8 @@
 // Drag the ⠿ handle to reorder plugins (only available when all are collapsed).
 // Drag the bottom edge of an expanded panel to resize it vertically.
 
+import { Button, SectionTitle } from "kit.slint";
+
 export struct PluginItem {
     id:           string,
     title:        string,
@@ -23,31 +25,6 @@ export struct PriorityProject {
     name:  string,
     code:  string,
     color: color,
-}
-
-// ─── Command button ───────────────────────────────────────────────────────────
-
-component CmdButton inherits Rectangle {
-    in property <string> label;
-    callback command(string);
-
-    height: 32px;
-    border-radius: 4px;
-    background: ta.has-hover ? #ffffff1C : #ffffff0E;
-
-    ta := TouchArea {
-        width: parent.width; height: parent.height;
-        clicked => { root.command(root.label); }
-    }
-    Text {
-        text: root.label;
-        color: rgba(255, 255, 255, 0.72);
-        font-size: 12px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: clip;
-        width: parent.width; height: parent.height;
-    }
 }
 
 // ─── Tasku expanded panel ─────────────────────────────────────────────────────
@@ -112,29 +89,29 @@ export component TaskuContent inherits Rectangle {
             spacing: 4px;
 
             Rectangle { width: parent.width; height: 32px;
-                CmdButton { x: 0;                              width: root.btn-w; label: "Add";     command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "List";    command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "List all";   command(l) => { root.command(l); fs.focus(); } }
+                Button { x: 0;                              width: root.btn-w; label: "Add";     clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "List";    clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "List all";   clicked => { root.command(self.label); fs.focus(); } }
             }
             Rectangle { width: parent.width; height: 32px;
-                CmdButton { x: 0;                              width: root.btn-w; label: "Edit";    command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "Delete";  command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "SQL";     command(l) => { root.command(l); fs.focus(); } }
+                Button { x: 0;                              width: root.btn-w; label: "Edit";    clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "Delete";  clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "SQL";     clicked => { root.command(self.label); fs.focus(); } }
             }
             Rectangle { width: parent.width; height: 32px;
-                CmdButton { x: 0;                              width: root.btn-w; label: "Today";   command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "Tmrw";    command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "Overdue"; command(l) => { root.command(l); fs.focus(); } }
+                Button { x: 0;                              width: root.btn-w; label: "Today";   clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "Tmrw";    clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "Overdue"; clicked => { root.command(self.label); fs.focus(); } }
             }
             Rectangle { width: parent.width; height: 32px;
-                CmdButton { x: 0;                              width: root.btn-w; label: "Todo";       command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "In Progress"; command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "Done";        command(l) => { root.command(l); fs.focus(); } }
+                Button { x: 0;                              width: root.btn-w; label: "Todo";       clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "In Progress"; clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "Done";        clicked => { root.command(self.label); fs.focus(); } }
             }
             Rectangle { width: parent.width; height: 32px;
-                CmdButton { x: 0;                              width: root.btn-w; label: "Backlog";    command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "Cancelled";  command(l) => { root.command(l); fs.focus(); } }
-                CmdButton { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "Archived";   command(l) => { root.command(l); fs.focus(); } }
+                Button { x: 0;                              width: root.btn-w; label: "Backlog";    clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: root.btn-w + root.btn-gap;      width: root.btn-w; label: "Cancelled";  clicked => { root.command(self.label); fs.focus(); } }
+                Button { x: 2*(root.btn-w + root.btn-gap);  width: root.btn-w; label: "Archived";   clicked => { root.command(self.label); fs.focus(); } }
             }
         }
 
@@ -241,29 +218,29 @@ export component TaskuContent inherits Rectangle {
                 spacing: 4px;
 
                 Rectangle { width: parent.width; height: 32px;
-                    CmdButton { x: 0;     width: 80px; label: "Add";     command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 84px;  width: 80px; label: "List";    command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 168px; width: 80px; label: "List all";   command(l) => { root.command(l); fs.focus(); } }
+                    Button { x: 0;     width: 80px; label: "Add";     clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 84px;  width: 80px; label: "List";    clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 168px; width: 80px; label: "List all";   clicked => { root.command(self.label); fs.focus(); } }
                 }
                 Rectangle { width: parent.width; height: 32px;
-                    CmdButton { x: 0;     width: 80px; label: "Edit";    command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 84px;  width: 80px; label: "Delete";  command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 168px; width: 80px; label: "SQL";     command(l) => { root.command(l); fs.focus(); } }
+                    Button { x: 0;     width: 80px; label: "Edit";    clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 84px;  width: 80px; label: "Delete";  clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 168px; width: 80px; label: "SQL";     clicked => { root.command(self.label); fs.focus(); } }
                 }
                 Rectangle { width: parent.width; height: 32px;
-                    CmdButton { x: 0;     width: 80px; label: "Today";   command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 84px;  width: 80px; label: "Tmrw";    command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 168px; width: 80px; label: "Overdue"; command(l) => { root.command(l); fs.focus(); } }
+                    Button { x: 0;     width: 80px; label: "Today";   clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 84px;  width: 80px; label: "Tmrw";    clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 168px; width: 80px; label: "Overdue"; clicked => { root.command(self.label); fs.focus(); } }
                 }
                 Rectangle { width: parent.width; height: 32px;
-                    CmdButton { x: 0;     width: 80px; label: "Todo";        command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 84px;  width: 80px; label: "In Progress"; command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 168px; width: 80px; label: "Done";        command(l) => { root.command(l); fs.focus(); } }
+                    Button { x: 0;     width: 80px; label: "Todo";        clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 84px;  width: 80px; label: "In Progress"; clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 168px; width: 80px; label: "Done";        clicked => { root.command(self.label); fs.focus(); } }
                 }
                 Rectangle { width: parent.width; height: 32px;
-                    CmdButton { x: 0;     width: 80px; label: "Backlog";   command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 84px;  width: 80px; label: "Cancelled"; command(l) => { root.command(l); fs.focus(); } }
-                    CmdButton { x: 168px; width: 80px; label: "Archived";  command(l) => { root.command(l); fs.focus(); } }
+                    Button { x: 0;     width: 80px; label: "Backlog";   clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 84px;  width: 80px; label: "Cancelled"; clicked => { root.command(self.label); fs.focus(); } }
+                    Button { x: 168px; width: 80px; label: "Archived";  clicked => { root.command(self.label); fs.focus(); } }
                 }
             }
         }
@@ -955,15 +932,9 @@ component PluginRowHeader inherits Rectangle {
                     width: 12px; height: parent.height;
                 }
 
-                Text {
+                SectionTitle {
                     text: root.item.title;
-                    color: rgba(255,255,255,0.65);
-                    font-family: "SF Pro Text";
-                    font-size: 11px; font-weight: 600;
-                    letter-spacing: 1.2px;
-                    overflow: elide;
-                    vertical-alignment: center;
-                    x: 16px;
+x: 16px;
                     width: parent.width - 20px; height: parent.height;
                 }
             }
