@@ -6,8 +6,10 @@ use std::path::PathBuf;
 pub struct PluginConfig {
     pub id:      String,
     pub command: String,
-    /// "pixel" for native UI plugins using the RGBA frame protocol.
-    /// Anything else (including the default "") is treated as a PTY terminal.
+    /// How Mado runs the plugin: "pixel" (native UI over the RGBA frame
+    /// protocol) or "terminal" (in a PTY, drawing ANSI text). Empty means
+    /// "terminal". Plugins that support both, such as mado-clock, pick their
+    /// mode from this. Normalised to lower case on load.
     pub kind:    String,
     /// Nerd Font codepoint string for the sidebar header icon.
     /// Defaults to the terminal icon if empty.
@@ -214,7 +216,30 @@ impl Default for Config {
     }
 }
 
+/// The values `kind` accepts in a `[[plugins]]` entry ("" means terminal).
+pub const PLUGIN_KINDS: &[&str] = &["pixel", "terminal"];
+
+/// True when `kind` (already lower-cased) is "", "pixel" or "terminal".
+pub fn is_known_plugin_kind(kind: &str) -> bool {
+    kind.is_empty() || PLUGIN_KINDS.contains(&kind)
+}
+
 impl Config {
+    /// Lower-case every plugin `kind` and warn about ones Mado doesn't know
+    /// (they still run as terminal plugins, as before).
+    fn normalise_plugin_kinds(&mut self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for p in &mut self.plugins {
+            p.kind = p.kind.trim().to_lowercase();
+            if !is_known_plugin_kind(&p.kind) {
+                warnings.push(format!(
+                    "mado: plugin '{}' has unknown kind \"{}\" — use \"pixel\" or \"terminal\"; running it as terminal",
+                    p.id, p.kind));
+            }
+        }
+        warnings
+    }
+
     /// `plugins` plus Mado's built-in panels — the AI panel (top-right,
     /// `mado-claude`) and the browser — unless the user configured their own
     /// plugin for that position or disabled the panel. `find_bin` resolves a
@@ -253,8 +278,11 @@ impl Config {
             Ok(s) => s,
             Err(_) => return Config::default(),
         };
-        match toml::from_str(&contents) {
-            Ok(cfg) => cfg,
+        match toml::from_str::<Config>(&contents) {
+            Ok(mut cfg) => {
+                for w in cfg.normalise_plugin_kinds() { eprintln!("{w}"); }
+                cfg
+            }
             Err(e) => {
                 eprintln!("mado: config error in {}: {e}", path.display());
                 Config::default()
@@ -284,6 +312,32 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plugin_kind_is_normalised_and_unknown_kinds_warn() {
+        let mut cfg: super::Config = toml::from_str(r#"
+            [[plugins]]
+            id = "a"
+            command = "x"
+            kind = " Pixel "
+            [[plugins]]
+            id = "b"
+            command = "x"
+            kind = "Terminal"
+            [[plugins]]
+            id = "c"
+            command = "x"
+            [[plugins]]
+            id = "d"
+            command = "x"
+            kind = "pxiel"
+        "#).unwrap();
+        let warnings = cfg.normalise_plugin_kinds();
+        let kinds: Vec<&str> = cfg.plugins.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, ["pixel", "terminal", "", "pxiel"]);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("'d'") && warnings[0].contains("pxiel"));
+    }
+
     // ── Built-in panels ───────────────────────────────────────────────────────
 
     fn found(name: &str) -> Option<String> { Some(format!("/bin/{name}")) }
