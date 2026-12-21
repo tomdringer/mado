@@ -8,6 +8,8 @@ import { Sidebar, PluginItem, WorkspaceProject, PriorityProject, TaskuContent } 
 import { TopBar } from "top_bar.slint";
 import { BottomBar, RunnerContent } from "bottom_bar.slint";
 import { HelpOverlay } from "help_overlay.slint";
+// Exported so Rust can set the live theme (apply_theme).
+export { AppTheme } from "theme.slint";
 
 export struct FlatPane {
     id: int,
