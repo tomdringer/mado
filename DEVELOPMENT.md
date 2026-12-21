@@ -48,3 +48,12 @@ Some cells don't apply, for example paste into read-only output, cut in the mark
 - [ ] Every row of the table works, or its exception is recorded above
 - [ ] Tested on Linux (Ctrl). macOS (Cmd) builds can't be signed or tested right now because there's no Apple Developer subscription, so keep the macOS key paths simple and behind `cfg(target_os = "macos")`
 - [ ] Key handling is covered by unit tests where the code is pure (`keys.rs`, plugin event parsing)
+
+## UI screenshots
+
+Look at a UI change before you merge it:
+
+- `cargo run --example ui_shot -- --theme amber --split grid` renders the real `MainWindow` offscreen to a PNG in `target/ui-shots/`, using fixture data. It needs no display. `--help` lists the states it can show (themes, splits, sidebars, bars, scale).
+- `scripts/ui-shot-app.sh` screenshots the real running app with your own config (needs Omarchy).
+
+The design rules (theme roles, type, spacing, states) are in [.claude/skills/mado-ui/SKILL.md](.claude/skills/mado-ui/SKILL.md).
