@@ -1,0 +1,63 @@
+name: PR checks
+
+# Builds and tests every pull request into `linux`, and every push to it.
+# If the PR has the offscreen screenshot tool (examples/ui_shot.rs), it also
+# renders a few UI states and attaches them as the `ui-shots` artifact, so a
+# UI change can be looked at without running it.
+'on':
+  pull_request:
+    branches: [linux]
+  push:
+    branches: [linux]
+
+permissions: {}
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    permissions:
+      contents: read
+    # Same base as linux-release.yml, so what passes here also packages.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # libghostty-vt builds Ghostty's terminal core with Zig. Ghostty needs
+      # Zig 0.15.x exactly; keep this in sync with mise.toml.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libx11-dev \
+            libxcb1-dev libwayland-dev libegl1-mesa-dev libssl-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked --bins
+      - name: Test
+        run: cargo test --locked
+      - name: Render UI screenshots
+        if: hashFiles('examples/ui_shot.rs') != ''
+        run: |
+          for theme in slate amber blue; do
+            cargo run --locked -q --example ui_shot -- --theme "$theme" --split grid \
+              --out "target/ui-shots/$theme-grid.png"
+          done
+          cargo run --locked -q --example ui_shot -- --theme slate --split h --top --bottom \
+            --out target/ui-shots/slate-bars.png
+      - name: Upload UI screenshots
+        if: hashFiles('examples/ui_shot.rs') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-shots
+          path: target/ui-shots/*.png
+          if-no-files-found: error
+          retention-days: 14

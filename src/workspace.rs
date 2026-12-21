@@ -303,8 +303,11 @@ fn parse_browser_urls(content: &str) -> HashMap<String, String> {
 }
 
 pub fn load_browser_urls() -> HashMap<String, String> {
-    let file = config_dir().join("projects.toml");
-    match fs::read_to_string(&file) {
+    load_browser_urls_from(&config_dir().join("projects.toml"))
+}
+
+fn load_browser_urls_from(file: &std::path::Path) -> HashMap<String, String> {
+    match fs::read_to_string(file) {
         Ok(s) => parse_browser_urls(&s),
         Err(_) => HashMap::new(),
     }
@@ -916,9 +919,22 @@ icon = "web"
     }
 
     #[test]
-    fn parse_browser_urls_parses_actual_projects_toml() {
-        let urls = load_browser_urls();
-        assert!(urls.contains_key("NRT"), "NRT should have a url entry; got: {:?}", urls.keys().collect::<Vec<_>>());
+    fn load_browser_urls_reads_projects_file() {
+        // A projects.toml on disk, not the user's own: the result mustn't
+        // depend on the machine the tests run on.
+        let dir = std::env::temp_dir().join(format!("mado-test-browser-urls-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("projects.toml");
+        fs::write(&file, "default = \"MDO\"\n\n[NRT]\npath = \"/srv\"\nurl = \"http://localhost:4000\"\n\n[MDO]\npath = \"/mado\"\n").unwrap();
+        let urls = load_browser_urls_from(&file);
+        fs::remove_dir_all(&dir).ok();
         assert_eq!(urls.get("NRT").map(|s| s.as_str()), Some("http://localhost:4000"));
+        assert_eq!(urls.len(), 1, "only NRT has a url; got: {:?}", urls.keys().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn load_browser_urls_missing_file_is_empty() {
+        let missing = std::env::temp_dir().join("mado-test-no-such-dir/projects.toml");
+        assert!(load_browser_urls_from(&missing).is_empty());
     }
 }
