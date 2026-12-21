@@ -1,3 +1,5 @@
+import { IconButton } from "kit.slint";
+
 export component PaneView inherits Rectangle {
     in property <color> pane-color;
     in property <int> pane-id;
@@ -208,74 +210,42 @@ export component PaneView inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
 
             // Split / close buttons — only on the focused pane
-            h-area := TouchArea {
+            h-area := IconButton {
                 visible: root.is-focused;
                 width: root.is-focused ? 22px : 0;
                 height: 20px;
+                border-radius: 3px;
+                strong: true;
+                icon: "|";
+                icon-size: 15px;
+                icon-weight: 900;
                 clicked => { root.split-horizontal(); }
-
-                Rectangle {
-                    width: 22px;
-                    height: 20px;
-                    border-radius: 3px;
-                    background: h-area.has-hover ? #ffffff30 : #ffffff18;
-
-                    Text {
-                        text: "|";
-                        color: h-area.has-hover ? #ffffff : #cccccc;
-                        font-size: 15px;
-                        font-weight: 900;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
             }
 
-            v-area := TouchArea {
+            v-area := IconButton {
                 visible: root.is-focused;
                 width: root.is-focused ? 22px : 0;
                 height: 20px;
+                border-radius: 3px;
+                strong: true;
+                icon: "-";
+                icon-size: 15px;
+                icon-weight: 900;
                 clicked => { root.split-vertical(); }
-
-                Rectangle {
-                    width: 22px;
-                    height: 20px;
-                    border-radius: 3px;
-                    background: v-area.has-hover ? #ffffff30 : #ffffff18;
-
-                    Text {
-                        text: "-";
-                        color: v-area.has-hover ? #ffffff : #cccccc;
-                        font-size: 15px;
-                        font-weight: 900;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
             }
 
             // Close
-            close-area := TouchArea {
+            close-area := IconButton {
                 visible: root.is-focused && root.is-closable;
                 width: (root.is-focused && root.is-closable) ? 22px : 0;
                 height: 20px;
+                border-radius: 3px;
+                strong: true;
+                destructive: true;
+                icon: "×";
+                icon-size: 15px;
+                icon-weight: 900;
                 clicked => { root.close(); }
-
-                Rectangle {
-                    width: 22px;
-                    height: 20px;
-                    border-radius: 3px;
-                    background: close-area.has-hover ? #ff444430 : #ffffff18;
-
-                    Text {
-                        text: "×";
-                        color: close-area.has-hover ? #ff6666 : #cccccc;
-                        font-size: 15px;
-                        font-weight: 900;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
             }
         }
 

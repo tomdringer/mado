@@ -412,6 +412,21 @@ fn apply_theme(ui: &MainWindow, t: &theme::Theme, transparent_panes: bool) {
     ui.set_theme_divider_inactive(rgb(t.divider_inactive));
     ui.set_theme_text_primary(rgb(t.text_primary));
     ui.set_theme_text_muted(rgb(t.text_muted));
+
+    // The same colours on the AppTheme global, which kit components read.
+    let g = ui.global::<AppTheme>();
+    g.set_window_bg(rgb(t.window_bg));
+    g.set_terminal_area_bg(rgb(t.terminal_area_bg));
+    g.set_pane_bg(if transparent_panes { rgba(t.pane_bg, 120) } else { rgb(t.pane_bg) });
+    g.set_pane_toolbar(rgb(t.pane_toolbar));
+    g.set_focus_border(rgb(t.focus_border));
+    g.set_active_dot(rgb(t.active_dot));
+    g.set_card_bg(rgb(t.card_bg));
+    g.set_card_border(rgb(t.card_border));
+    g.set_divider_active(rgb(t.divider_active));
+    g.set_divider_inactive(rgb(t.divider_inactive));
+    g.set_text_primary(rgb(t.text_primary));
+    g.set_text_muted(rgb(t.text_muted));
 }
 
 fn color_from_u32(argb: u32) -> slint::Color {

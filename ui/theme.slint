@@ -1,23 +1,29 @@
-// Theme colour constants — default values matching the slate palette.
-// These are imported as defaults in main.slint's in-property declarations.
-// The AppTheme global is defined here so components can reference it for
-// their static defaults; Rust overrides the MainWindow properties at startup
-// to apply the loaded theme.
+// The live theme. Rust sets these from the loaded theme in `apply_theme`
+// (`ui.global::<AppTheme>()`), so any component can read colours directly,
+// without having them passed down. The defaults are the slate theme.
+//
+// MainWindow still has its own `theme-*` properties, which older components
+// get passed down; `apply_theme` sets both. New components read AppTheme.
 
 export global AppTheme {
-    // These defaults are the slate theme values.  Components reference
-    // AppTheme.xxx as their default; the actual runtime values come from
-    // MainWindow in-properties set by Rust.
-    out property <color> window-bg:        #0f172a;
-    out property <color> terminal-area-bg: #020617;
-    out property <color> pane-bg:          #0f172a;
-    out property <color> pane-toolbar:     #1e293b;
-    out property <color> focus-border:     #7aa2f7;
-    out property <color> active-dot:       #22c55e;
-    out property <color> card-bg:          #1e293b;
-    out property <color> card-border:      #334155;
-    out property <color> divider-active:   #8888cc;
-    out property <color> divider-inactive: #3a3a55;
-    out property <color> text-primary:     #f1f5f9;
-    out property <color> text-muted:       #64748b;
+    in-out property <color> window-bg:        #0f172a;
+    in-out property <color> terminal-area-bg: #020617;
+    in-out property <color> pane-bg:          #0f172a;
+    in-out property <color> pane-toolbar:     #1e293b;
+    in-out property <color> focus-border:     #7aa2f7;
+    in-out property <color> active-dot:       #22c55e;
+    in-out property <color> card-bg:          #1e293b;
+    in-out property <color> card-border:      #334155;
+    in-out property <color> divider-active:   #8888cc;
+    in-out property <color> divider-inactive: #3a3a55;
+    in-out property <color> text-primary:     #f1f5f9;
+    in-out property <color> text-muted:       #64748b;
+
+    // Neutral overlays: white at a fixed alpha, so they work on every theme.
+    out property <color> fill:              #ffffff0E;  // button at rest
+    out property <color> fill-hover:        #ffffff1C;
+    out property <color> fill-strong:       #ffffff18;  // button on a toolbar strip
+    out property <color> fill-strong-hover: #ffffff30;
+    out property <color> danger-fill:       #ff444430;  // destructive hover
+    out property <color> danger-text:       #ff6666;
 }
