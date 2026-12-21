@@ -1,0 +1,84 @@
+// Mado's component kit: the shared building blocks for chrome. Use these
+// instead of hand-rolling a TouchArea + Rectangle + Text. Colours come from
+// the AppTheme global, so they follow the theme without any wiring.
+// Sizes and states follow .claude/skills/mado-ui/SKILL.md.
+
+import { AppTheme } from "theme.slint";
+
+// A labelled command button: 32px tall, 4px radius, an overlay fill.
+export component Button inherits Rectangle {
+    in property <string> label;
+    in property <length> font-size: 12px;
+    out property <bool> has-hover: ta.has-hover;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 4px;
+    background: ta.has-hover ? AppTheme.fill-hover : AppTheme.fill;
+
+    ta := TouchArea {
+        width: parent.width; height: parent.height;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        color: AppTheme.text-primary.with-alpha(ta.has-hover ? 0.9 : 0.72);
+        font-size: root.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: clip;
+        width: parent.width; height: parent.height;
+    }
+}
+
+// A square-ish button holding one glyph: a Nerd Font icon or a symbol.
+//   dimmed      — the action is not available right now (still clickable)
+//   strong      — sits on a toolbar strip, so it needs a stronger fill
+//   destructive — hovering it turns it red (close, delete)
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <length> icon-size: 14px;
+    in property <string> icon-font;          // empty = default font
+    in property <int>    icon-weight: 400;
+    in property <bool>   dimmed: false;
+    in property <bool>   strong: false;
+    in property <bool>   destructive: false;
+    out property <bool>  has-hover: ta.has-hover;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 4px;
+    background: root.destructive && ta.has-hover ? AppTheme.danger-fill
+              : root.strong ? (ta.has-hover ? AppTheme.fill-strong-hover : AppTheme.fill-strong)
+              : (ta.has-hover ? AppTheme.fill-hover : AppTheme.fill);
+
+    ta := TouchArea {
+        width: parent.width; height: parent.height;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.icon;
+        color: root.destructive && ta.has-hover ? AppTheme.danger-text
+             : AppTheme.text-primary.with-alpha(ta.has-hover ? 1.0 : root.dimmed ? 0.3 : 0.8);
+        font-family: root.icon-font;
+        font-size: root.icon-size;
+        font-weight: root.icon-weight;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width; height: parent.height;
+    }
+}
+
+// The uppercase header on cards and bars ("TASKU", "RUNNER"). Set `text`,
+// and position it like any Text.
+export component SectionTitle inherits Text {
+    color: AppTheme.text-primary.with-alpha(0.65);
+    font-family: "SF Pro Text";
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1.2px;
+    overflow: elide;
+    vertical-alignment: center;
+}

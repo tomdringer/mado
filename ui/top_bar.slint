@@ -3,6 +3,7 @@
 // Always-visible 52px header strip. Clicking a plugin header toggles the
 // full-height overlay in main.slint — content is rendered there, not here.
 
+import { SectionTitle } from "kit.slint";
 import { PluginItem } from "sidebar.slint";
 
 export component TopBar inherits Rectangle {
@@ -78,14 +79,8 @@ export component TopBar inherits Rectangle {
                     root.expanded = !root.expanded;
                     root.expanded-changed(root.expanded);
                 }
-                Text {
+                SectionTitle {
                     text: item.title;
-                    color: rgba(255, 255, 255, 0.65);
-                    font-family: "SF Pro Text";
-                    font-size: 11px; font-weight: 600;
-                    letter-spacing: 1.2px;
-                    overflow: elide;
-                    vertical-alignment: center;
                     x: 10px;
                     width: parent.width - 14px; height: parent.height;
                 }

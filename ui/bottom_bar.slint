@@ -3,6 +3,8 @@
 // Always-visible 52px footer strip. Clicking the header toggles the full-height
 // runner overlay in main.slint — content is rendered there, not here.
 
+import { IconButton, SectionTitle } from "kit.slint";
+
 export component BottomBar inherits Rectangle {
     in property <color> theme-card-bg:    #1e293b;
     in property <color> theme-card-border:#334155;
@@ -48,14 +50,8 @@ export component BottomBar inherits Rectangle {
                 root.expanded = !root.expanded;
                 root.expanded-changed(root.expanded);
             }
-            Text {
+            SectionTitle {
                 text: "RUNNER";
-                color: rgba(255, 255, 255, 0.65);
-                font-family: "SF Pro Text";
-                font-size: 11px; font-weight: 600;
-                letter-spacing: 1.2px;
-                overflow: elide;
-                vertical-alignment: center;
                 x: 10px;
                 width: parent.width - 14px; height: parent.height;
             }
@@ -103,15 +99,9 @@ export component BottomBar inherits Rectangle {
                     }
                 }
 
-                Text {
+                SectionTitle {
                     horizontal-stretch: 1;
                     text: root.bottom-right-title;
-                    color: rgba(255, 255, 255, 0.65);
-                    font-family: "SF Pro Text";
-                    font-size: 11px; font-weight: 600;
-                    letter-spacing: 1.2px;
-                    overflow: elide;
-                    vertical-alignment: center;
                     height: parent.height;
                 }
             }
@@ -173,111 +163,38 @@ export component RunnerContent inherits Rectangle {
                 padding-top: 4px;
                 spacing: 6px;
 
-                // Play
-                Rectangle {
-                    width: parent.width; height: 36px;
-                    border-radius: 4px;
-                    background: play-ta.has-hover ? #ffffff1C : #ffffff0E;
-                    play-ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.play(); }
-                    }
-                    Text {
-                        text: "▶";
-                        color: root.is-running
-                            ? rgba(255, 255, 255, 0.25)
-                            : rgba(255, 255, 255, 0.80);
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        width: parent.width; height: parent.height;
-                    }
+                IconButton {
+                    width: parent.width;
+                    icon: "▶";
+                    dimmed: root.is-running;
+                    clicked => { root.play(); }
                 }
-
-                // Stop
-                Rectangle {
-                    width: parent.width; height: 36px;
-                    border-radius: 4px;
-                    background: stop-ta.has-hover ? #ffffff1C : #ffffff0E;
-                    stop-ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.stop(); }
-                    }
-                    Text {
-                        text: "■";
-                        color: root.is-running
-                            ? rgba(255, 255, 255, 0.80)
-                            : rgba(255, 255, 255, 0.25);
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        width: parent.width; height: parent.height;
-                    }
+                IconButton {
+                    width: parent.width;
+                    icon: "■";
+                    dimmed: !root.is-running;
+                    clicked => { root.stop(); }
                 }
-
-                // Restart
-                Rectangle {
-                    width: parent.width; height: 36px;
-                    border-radius: 4px;
-                    background: restart-ta.has-hover ? #ffffff1C : #ffffff0E;
-                    restart-ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.restart(); }
-                    }
-                    Text {
-                        text: "↺";
-                        color: rgba(255, 255, 255, 0.80);
-                        font-size: 16px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        width: parent.width; height: parent.height;
-                    }
+                IconButton {
+                    width: parent.width;
+                    icon: "↺";
+                    icon-size: 16px;
+                    clicked => { root.restart(); }
                 }
-
                 // Deploy — only shown when a deploy command is configured
-                if root.has-deploy-command: Rectangle {
-                    width: parent.width; height: 36px;
-                    border-radius: 4px;
-                    background: deploy-ta.has-hover ? #ffffff1C : #ffffff0E;
-                    deploy-ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.deploy(); }
-                    }
-                    Text {
-                        text: "▲";
-                        color: rgba(255, 255, 255, 0.80);
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        width: parent.width; height: parent.height;
-                    }
+                if root.has-deploy-command: IconButton {
+                    width: parent.width;
+                    icon: "▲";
+                    clicked => { root.deploy(); }
                 }
-
                 // Globe — only shown when the active project has a url configured
-                if root.show-browser-button: Rectangle {
-                    width: parent.width; height: 36px;
-                    border-radius: 4px;
-                    background: globe-ta.has-hover ? #ffffff1C : #ffffff0E;
-                    globe-ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.browser-globe-clicked(); }
-                    }
-                    Text {
-                        text: "\u{F0AC}";  // nf-fa-globe
-                        color: root.browser-active
-                            ? rgba(255, 255, 255, 0.90)
-                            : rgba(255, 255, 255, 0.45);
-                        font-family: "Hack Nerd Font";
-                        font-size: 18px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        width: parent.width; height: parent.height;
-                    }
+                if root.show-browser-button: IconButton {
+                    width: parent.width;
+                    icon: "\u{F0AC}";  // nf-fa-globe
+                    icon-font: "Hack Nerd Font";
+                    icon-size: 18px;
+                    dimmed: !root.browser-active;
+                    clicked => { root.browser-globe-clicked(); }
                 }
             }
         }
